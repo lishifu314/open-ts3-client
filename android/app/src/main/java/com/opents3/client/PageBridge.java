@@ -44,6 +44,24 @@ final class PageBridge {
         main.post(music::hide);
     }
 
+    /** Hands over the picture of this site from the last time, if there is one. */
+    @JavascriptInterface
+    public void musicPrepare(String url) {
+        main.post(() -> music.prepare(url));
+    }
+
+    /** Opens the site without showing it. */
+    @JavascriptInterface
+    public void musicWarm(String url, double x, double y, double width, double height) {
+        main.post(() -> music.warm(url, x, y, width, height));
+    }
+
+    /** Asks for a new picture of the site. */
+    @JavascriptInterface
+    public void musicPicture() {
+        main.post(music::picture);
+    }
+
     @JavascriptInterface
     public void musicReload() {
         main.post(music::reload);

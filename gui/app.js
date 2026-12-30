@@ -30,7 +30,7 @@ const browserAudio = new BrowserAudio({
 });
 onRefreshDevices(() => browserAudio.refreshDevices());
 
-const music = new MusicHost({ slot: $("musicSlot"), onStatus: () => { if (S.state) renderMusic(); } });
+const music = new MusicHost({ slot: $("musicSlot"), onStatus: () => { if (S.state) renderMusic(); }, moving: () => S.local.sliding });
 
 /* ---------------- navigation ---------------- */
 
@@ -90,10 +90,13 @@ function renderMusic() {
   if (url) $("musicOpen").href = url;
   $("musicMessage").textContent = !music.available ? "点歌站要在应用里才能直接显示" : failed ? "点歌站打不开" : phase === "ready" ? "" : "正在打开点歌站…";
   $("musicDetail").textContent = failed ? detail : "";
-  // The site is a native view above this page: hide it under anything that opens.
-  // While a finger moves the pages it moves along: follow() below.
-  const there = S.local.page === "music" || (S.local.sliding && isPhone() && Math.abs($("musicView").getBoundingClientRect().x) < innerWidth - 1);
-  music.set({ visible: there && !overlayOpen() && !(S.local.panelOpen && !panelDocked()), url });
+  placeMusic();
+}
+
+/** The site is a native view above this page: it goes away under anything that opens, and while the pages move. */
+function placeMusic() {
+  const there = S.local.page === "music" && !overlayOpen() && !(S.local.panelOpen && !panelDocked());
+  music.set({ place: !there ? "away" : S.local.sliding ? "moving" : "here", url: S.state.settings.musicUrl });
 }
 
 /* ---------------- pokes, whispers, kicks ---------------- */
@@ -180,13 +183,13 @@ function renderAll() {
     renderSpeaking();
   }
   if (seen("me")) renderMe();
-  renderMusic();
   renderLive();
   renderNotices();
   renderAlerts();
   renderPhone();
   renderUpdate();
   renderPages();
+  renderMusic(); // after the pages: it depends on whether they move
   if (changed("voiceError", s.voice.error || "") && s.voice.error) toast(s.voice.error, { icon: "microphone-slash:fill", tone: "bad", stay: 8000 });
 }
 
@@ -244,7 +247,7 @@ function wire() {
   wireChat();
   wireKeys();
   wireStage();
-  wireSwipes({ moved: () => { if (S.state?.settings.musicUrl) renderMusic(); } });
+  wireSwipes({ moved: () => { if (S.state && S.local.page === "music") placeMusic(); } });
   wireStrip($("strip"));
   // The lists end above whatever stands at the bottom.
   new ResizeObserver(([e]) => $("app").style.setProperty("--bottom", `${Math.round(e.borderBoxSize[0].blockSize)}px`)).observe(document.querySelector(".bottom"), { box: "border-box" });

@@ -24,6 +24,7 @@ import android.webkit.PermissionRequest;
 import android.webkit.ValueCallback;
 import android.webkit.WebChromeClient;
 import android.webkit.WebResourceRequest;
+import android.webkit.WebResourceResponse;
 import android.webkit.WebSettings;
 import android.webkit.WebView;
 import android.webkit.WebViewClient;
@@ -54,7 +55,7 @@ public class MainActivity extends Activity implements NodeRuntime.Listener {
     private TextView status;
     private View statusPanel;
     private View errorActions;
-    private String guiUrl;
+    private volatile String guiUrl;
     private PermissionRequest pendingWebPermission;
     private FilePicker filePicker;
     private PhoneSettings phoneSettings;
@@ -189,6 +190,14 @@ public class MainActivity extends Activity implements NodeRuntime.Listener {
                     Log.w(TAG, "no app for " + uri);
                 }
                 return true;
+            }
+
+            /** On a thread of the WebView. */
+            @Override
+            public WebResourceResponse shouldInterceptRequest(WebView v, WebResourceRequest request) {
+                String gui = guiUrl;
+                if (gui == null || !request.getUrl().toString().startsWith(gui) || !SitePicture.PATH.equals(request.getUrl().getPath())) return null;
+                return musicPanel.pictureFile();
             }
 
             @Override

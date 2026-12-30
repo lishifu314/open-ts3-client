@@ -136,6 +136,7 @@ docker run -d --name turn --restart unless-stopped --network host coturn/coturn 
   （`X-Frame-Options: DENY`），登录 Cookie 又是 `SameSite=Lax`。桌面端由 `electron/music-view.mjs` 用独立的
   `WebContentsView` 显示，安卓由 `MusicPanel.java` 用第二个 WebView 显示；页面只通过 `gui/music-host.js` 告诉外壳位置。
 - 点歌站有单独的存储，登录会保留；它没有麦克风权限，也访问不到本机语音接口。切到别的页面时会隐藏，安卓上还会暂停。
+- 手机上翻页时，滑动的是点歌页的一张截图（`SitePicture.java`），停稳了才换成真网站（`MusicPanel.java`）：另一个 WebView 跟不上手指，叫醒它也要一会儿。启动几秒后会先在后台把网站打开。点隔得远的标签时直接过去，不经过中间的页（`gui/ui/swipe.js`）。
 
 ### GUI 音频（第 2 轮）
 

@@ -5,10 +5,13 @@ import android.app.Activity;
 import android.content.Intent;
 import android.graphics.Color;
 import android.net.Uri;
+import android.os.Handler;
+import android.os.Looper;
 import android.util.Log;
 import android.view.MotionEvent;
 import android.view.View;
 import android.view.ViewConfiguration;
+import android.view.inputmethod.InputMethodManager;
 import android.webkit.CookieManager;
 import android.webkit.RenderProcessGoneDetail;
 import android.webkit.WebResourceError;
@@ -29,6 +32,11 @@ import java.util.Locale;
  * refuses framing and keeps its login in a SameSite cookie. The site's WebView
  * gets no JavaScript interface and no permissions, so it cannot reach the
  * voice client.
+ *
+ * While the pages of the GUI move, that page shows a picture of the site
+ * (SitePicture.java) and this view cannot be seen. It keeps its size and its
+ * place all the time, and is only made transparent: to lay it out and to draw it
+ * anew is what makes a phone stumble.
  */
 final class MusicPanel {
     private static final String TAG = "OTS3";
@@ -36,38 +44,59 @@ final class MusicPanel {
     private final Activity activity;
     private final FrameLayout root;
     private final WebView gui;
+    private static final float ALMOST_NOTHING = 0.01f; // drawn, but nobody sees it
+    private static final long DRAWN_MS = 500; // by then at the latest
+    private static final long LOOKS_DONE_MS = 1_200;
+
+    private final SitePicture picture;
+    private final Handler main = new Handler(Looper.getMainLooper());
+    private final Runnable takePicture = this::picture;
     private WebView view;
     private String loaded = "";
     private boolean failed;
-    private boolean shown;
+    private boolean ready; // the site has something to show
+    private boolean live; // it is what the person looks at, and it gets the fingers
+    private int turn; // counts how often that changed: what comes late is dropped
 
     MusicPanel(Activity activity, FrameLayout root, WebView gui) {
         this.activity = activity;
         this.root = root;
         this.gui = gui;
+        picture = new SitePicture(activity, (number, width) -> gui.evaluateJavascript(
+                "window.__ots3MusicPicture&&window.__ots3MusicPicture(" + number + "," + width + ")", null));
     }
 
     /* ---- called from MainActivity ---- */
 
     /** Back inside the site first. Returns false when there is nothing to go back to. */
     boolean goBack() {
-        if (!shown || view == null || !view.canGoBack()) return false;
+        if (!live || view == null || !view.canGoBack()) return false;
         view.goBack();
         return true;
     }
 
     void onActivityResume() {
-        if (shown && view != null) view.onResume();
+        if (live && view != null) view.onResume();
     }
 
     /** With the screen off only voice has to keep running. */
     void onActivityPause() {
         CookieManager.getInstance().flush();
         if (view != null) view.onPause();
+        picture.keep();
     }
 
+    /** The activity ends. */
     void destroy() {
-        shown = false;
+        remove();
+        picture.close();
+    }
+
+    private void remove() {
+        live = false;
+        ready = false;
+        turn += 1;
+        main.removeCallbacks(takePicture);
         if (view == null) return;
         root.removeView(view);
         view.destroy();
@@ -78,8 +107,81 @@ final class MusicPanel {
     /* ---- called from PageBridge, all on the main thread ---- */
 
     void show(String url, double x, double y, double width, double height) {
-        if (activity.isDestroyed() || url == null || !"https".equals(Uri.parse(url).getScheme())) return;
+        if (!place(url, x, y, width, height)) return;
+        if (!live) {
+            live = true;
+            turn += 1;
+            view.onResume();
+            view.setAlpha(ALMOST_NOTHING);
+        }
+        if (!url.equals(loaded)) load(url);
+        else reveal();
+    }
+
+    void hide() {
+        if (view == null || !live) return;
+        live = false;
+        turn += 1;
+        main.removeCallbacks(takePicture);
+        view.setAlpha(0f);
+        if (view.hasFocus()) {
+            InputMethodManager keyboard = activity.getSystemService(InputMethodManager.class);
+            if (keyboard != null) keyboard.hideSoftInputFromWindow(view.getWindowToken(), 0);
+            gui.requestFocus();
+        }
+        view.onPause(); // stops the site's video and animations
+        picture.keep();
+    }
+
+    void prepare(String url) {
+        if (url != null && !activity.isDestroyed()) picture.open(url);
+    }
+
+    /** Opens the site before anybody looks at it. */
+    void warm(String url, double x, double y, double width, double height) {
+        if (live || (url != null && url.equals(loaded)) || !place(url, x, y, width, height)) return;
+        view.setAlpha(0f);
+        load(url);
+    }
+
+    void picture() {
+        if (view == null) return;
+        int mine = turn;
+        picture.take(view, () -> mine == turn && live && ready && !failed && view != null && view.getAlpha() == 1f);
+    }
+
+    WebResourceResponse pictureFile() {
+        return picture.file();
+    }
+
+    /** The site itself on top of its picture, as soon as it has drawn. */
+    private void reveal() {
+        if (!live || !ready || view.getAlpha() == 1f) return;
+        int mine = turn;
+        Runnable now = () -> {
+            if (mine != turn || view == null || view.getAlpha() == 1f) return;
+            view.setAlpha(1f);
+            pictureIn(LOOKS_DONE_MS);
+        };
+        view.postVisualStateCallback(mine, new WebView.VisualStateCallback() {
+            @Override
+            public void onComplete(long id) {
+                now.run();
+            }
+        });
+        main.postDelayed(now, DRAWN_MS);
+    }
+
+    private void pictureIn(long ms) {
+        main.removeCallbacks(takePicture);
+        main.postDelayed(takePicture, ms);
+    }
+
+    /** False when there is nothing to place. */
+    private boolean place(String url, double x, double y, double width, double height) {
+        if (activity.isDestroyed() || url == null || !"https".equals(Uri.parse(url).getScheme())) return false;
         if (view == null) create();
+        picture.open(url);
         FrameLayout.LayoutParams p = (FrameLayout.LayoutParams) view.getLayoutParams();
         int w = (int) Math.round(width);
         int h = (int) Math.round(height);
@@ -89,20 +191,8 @@ final class MusicPanel {
             next.topMargin = top;
             view.setLayoutParams(next);
         }
-        view.setTranslationX((float) x); // follows the page while a finger moves it
-        view.setVisibility(View.VISIBLE);
-        if (!shown) {
-            shown = true;
-            view.onResume();
-        }
-        if (!url.equals(loaded)) load(url);
-    }
-
-    void hide() {
-        shown = false;
-        if (view == null) return;
-        view.setVisibility(View.GONE);
-        view.onPause(); // stops the site's video and animations
+        view.setTranslationX((float) x); // follows the page while a finger moves it and there is no picture yet
+        return true;
     }
 
     void reload() {
@@ -112,6 +202,7 @@ final class MusicPanel {
     private void load(String url) {
         loaded = url;
         failed = false;
+        ready = false;
         status("loading", "");
         view.loadUrl(url);
     }
@@ -156,6 +247,8 @@ final class MusicPanel {
         public boolean onTouchEvent(MotionEvent e) {
             int action = e.getActionMasked();
             if (action == MotionEvent.ACTION_DOWN) {
+                if (!live) return false; // for the page below
+                picture(); // it may be about to leave
                 downX = e.getRawX();
                 downY = e.getRawY();
                 theirs = true; // until the site has answered
@@ -225,8 +318,21 @@ final class MusicPanel {
             }
 
             @Override
+            public void onPageCommitVisible(WebView v, String url) {
+                ready = true;
+                reveal();
+            }
+
+            @Override
             public void onPageFinished(WebView v, String url) {
+                ready = true;
+                reveal();
                 if (!failed) status("ready", "");
+                int mine = turn;
+                main.postDelayed(() -> {
+                    if (mine == turn && !live && view != null) view.onPause(); // opened in advance: it may rest now
+                }, LOOKS_DONE_MS * 2);
+                if (live) pictureIn(LOOKS_DONE_MS);
             }
 
             @Override
@@ -244,7 +350,7 @@ final class MusicPanel {
             @Override
             public boolean onRenderProcessGone(WebView v, RenderProcessGoneDetail detail) {
                 // Without this the system would kill the whole app, voice included.
-                destroy();
+                remove();
                 fail("页面意外退出");
                 return true;
             }

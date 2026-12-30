@@ -575,7 +575,10 @@ a.line, a.pill, a.text-btn { text-decoration: none; }
 .music-head { display: flex; align-items: center; gap: 8px; flex: none; height: 52px; padding: 0 4px 8px; }
 .music-head h1 { flex: 1; padding-left: 10px; font-size: 20px; font-weight: 700; }
 .music-slot { display: grid; place-items: center; flex: 1; min-height: 0; text-align: center; border-radius: 18px; background: hsl(var(--tone) calc(43% * var(--sa)) 9% / .84); box-shadow: inset 0 0 0 1px rgba(255, 255, 255, .05); }
-.music-slot > div { display: flex; flex-direction: column; align-items: center; gap: 12px; }
+.music-slot { position: relative; overflow: hidden; }
+.music-picture { position: absolute; top: 0; left: 0; width: 100%; transition: opacity .2s; }
+.music-slot[data-phase="loading"] .music-picture { opacity: .3; }
+.music-slot > div { position: relative; display: flex; flex-direction: column; align-items: center; gap: 12px; }
 
 .me-page { padding: 6px 14px 30px; }
 .me { display: flex; flex-direction: column; gap: 12px; max-width: 560px; margin: 0 auto; }
@@ -916,6 +919,7 @@ a.line, a.pill, a.text-btn { text-decoration: none; }
   .stack, .pager { position: absolute; inset: 0; display: flex; overflow: auto hidden; scroll-snap-type: x mandatory; overscroll-behavior: none; scrollbar-width: none; }
   .stack::-webkit-scrollbar, .pager::-webkit-scrollbar { display: none; }
   .home { display: block; }
+  .pager > section[data-passed] { position: absolute; left: 0; width: 100%; visibility: hidden; scroll-snap-align: none; } /* ui/swipe.js */
   .home, .pager > section, .stack > .chat-view { position: relative; flex: 0 0 100%; min-width: 0; height: 100%; scroll-snap-align: start; scroll-snap-stop: always; }
   .bottom { position: absolute; left: 0; right: 0; bottom: 0; z-index: 10; display: flex; flex-direction: column; gap: 10px; padding: 10px 14px 14px; pointer-events: none; }
   .bottom::before { content: ""; position: absolute; inset: -34px 0 0; z-index: -1; background: linear-gradient(180deg, hsl(var(--tone) calc(54% * var(--sa)) 5.1% / 0), hsl(var(--tone) calc(54% * var(--sa)) 5.1% / .9) 60px); }
