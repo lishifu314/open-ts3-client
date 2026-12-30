@@ -203,11 +203,6 @@ export async function createGuiServer({
           return sendJson(res, 200, { ok: true, file, ...(q.get("to") === "server" ? await shareSound(controller, file, data) : controller.sounds.add(file, data)) });
         } catch (error) { throw explainError(error); }
       }
-      case "GET /api/song-cover": {
-        const image = await controller.songSite.cover(url.searchParams.get("key") ?? "");
-        if (!image) throw new HttpError(404, "没有封面");
-        return sendImage(res, image.data, image.type, true); // the key is made from its address
-      }
       case "GET /api/file":
         return url.searchParams.get("view") === "1" ? sendPicture(res, url) : sendFile(res, url);
       case "POST /api/file":

@@ -10,8 +10,9 @@ export function notesOf(changelog, version) {
 
 const INSTALL = `### 怎么装
 
-- **手机**：下载 \`-android.apk\`，点开安装。装过旧版的直接覆盖，设置都在。
-- **电脑**：下载 \`-windows.exe\`，双击就装好。Windows 可能提示“已保护你的电脑”，因为没有买签名证书：点“更多信息”，再点“仍要运行”。`;
+下载 \`-android.apk\`，点开安装。装过旧版的直接覆盖，设置都在。
+
+电脑版停在 [0.8.0](https://github.com/lishifu314/open-ts3-client/releases/tag/v0.8.0)，不再更新。`;
 
 if (import.meta.url === new URL(`file://${process.argv[1]?.replace(/\\/g, "/")}`).href || process.argv[1]?.endsWith("release-notes.mjs")) {
   const notes = notesOf(fs.readFileSync(new URL("../CHANGELOG.md", import.meta.url), "utf8"), process.argv[2] ?? "");

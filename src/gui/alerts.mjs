@@ -29,7 +29,11 @@ export class Alerts {
     for (const fn of this.#listeners) { try { fn(full); } catch { /* that page is gone */ } }
   }
 
+  /** Silenced by hand. Being called by name and pokes still come. */
+  #silenced(uid) { return Boolean(this.c.store.data.contacts[uid]?.quiet); }
+
   private(uid, name, text) {
+    if (this.#silenced(uid)) return;
     this.#tell({ kind: "private", uid, who: name, title: name || "私聊", text: previewText(text), sound: "message" });
   }
 
@@ -47,9 +51,15 @@ export class Alerts {
       const title = `${from} ${splitQuote(text).quote?.name ? "回复了你" : "叫你"}`;
       return void this.#tell({ kind: "called", uid: CHANNEL, who: from, face: uid, room, title, text: previewText(text), sound: "call" });
     }
-    // The music bot answers every request in the chat: nobody needs a banner for that.
-    if (!tellsAll(c.settings, c.platform) || c.songSite.state().bots.some((bot) => bot.name === from)) return;
+    // A bot answers every request in the chat: nobody needs a banner for that. Those with other names are silenced by hand.
+    if (!tellsAll(c.settings, c.platform) || this.#silenced(uid) || /机器人|\bbot\b|bot$/i.test(from)) return;
     this.#tell({ kind: "channel", uid: CHANNEL, who: from, face: uid, room, title: from, text: previewText(text), sound: "message" });
+  }
+
+  /** Takes the whole way that a message takes, a moment after the person has asked for it. */
+  test(ms) {
+    clearTimeout(this.testing);
+    this.testing = setTimeout(() => this.#tell({ kind: "test", title: "收到了", text: "消息就会这样弹出来", sound: "message", notify: true }), ms);
   }
 
   lost() { this.#tell({ kind: "lost", title: "和服务器断开了", text: "正在自动重连" }); }

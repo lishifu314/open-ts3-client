@@ -22,7 +22,7 @@ import { readPackage } from "../src/gui/updates.mjs";
 import { GlobalMute } from "./global-mute.mjs";
 import { SoundKeys } from "./sound-keys.mjs";
 import { MusicView } from "./music-view.mjs";
-import { CORNERS, LINES, OverlayWindow } from "./overlay-window.mjs";
+import { CORNERS, OverlayWindow } from "./overlay-window.mjs";
 import { ScreenSource } from "./screen-source.mjs";
 import { TrayIcon } from "./tray.mjs";
 
@@ -82,12 +82,11 @@ let music = null;
 let globalMute = null;
 let soundKeys = null;
 let overlay = null;
-let lyrics = null;
 let tray = null;
 let shuttingDown = false;
 let quitting = false; // closing the window really closes it
 let toldAboutTray = false;
-const sources = new ScreenSource({ skip: () => [overlay?.sourceId(), lyrics?.sourceId()] });
+const sources = new ScreenSource({ skip: () => [overlay?.sourceId()] });
 
 function appVersion() {
   return readPackage().version || app.getVersion(); // started from its folder, Electron would tell its own
@@ -131,7 +130,6 @@ function followState() {
   tray?.update({ on: settings.closeToTray, title: controller.client ? `TS3 语音 - ${controller.activeProfile?.name || "已连接"}` : "TS3 语音", voice: Boolean(controller.voice), muted: controller.inputMuted });
   const online = Boolean(win) && controller.phase === "connected";
   overlay?.show(online && settings.overlay !== "off" ? settings.overlayCorner : "");
-  lyrics?.show(online && settings.lyrics !== "off" && controller.songSite.sounds ? settings.lyrics : "");
 }
 
 function createWindow(url) {
@@ -201,7 +199,6 @@ function createWindow(url) {
     music = null;
     win = null;
     overlay?.close(); // or they would keep the app open
-    lyrics?.close();
   });
 }
 
@@ -211,7 +208,6 @@ async function shutdown() {
   globalMute?.close();
   soundKeys?.close();
   overlay?.close();
-  lyrics?.close();
   tray?.close();
   try { await controller?.close(); } catch { /* best effort */ }
   try { await guiServer?.close(); } catch { /* best effort */ }
@@ -274,7 +270,6 @@ app.whenReady().then(async () => {
     if (lost.length) controller.addLog("warn", `音效板有 ${lost.length} 个快捷键被别的软件占了，去音效板里换一个。`);
     installMenu();
     overlay = new OverlayWindow({ url, page: "overlay.html", title: "TS3 语音悬浮窗", places: CORNERS });
-    lyrics = new OverlayWindow({ url, page: "lyrics.html", title: "TS3 语音歌词", places: LINES });
     tray = new TrayIcon({ show: showWindow, toggleMute: pressGlobalMute, quit });
     controller.subscribe(followState);
     followState();

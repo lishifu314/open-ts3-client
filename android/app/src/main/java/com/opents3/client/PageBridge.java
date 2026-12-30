@@ -3,8 +3,12 @@ package com.opents3.client;
 import android.app.Activity;
 import android.os.Handler;
 import android.os.Looper;
+import android.util.Log;
 import android.webkit.JavascriptInterface;
 import android.webkit.WebView;
+
+import org.json.JSONException;
+import org.json.JSONObject;
 
 /**
  * window.OTS3Shell in the GUI page: what only the app can do for it. Only the
@@ -66,6 +70,24 @@ final class PageBridge {
     @JavascriptInterface
     public String phoneState() {
         return phone.state();
+    }
+
+    /** What src/gui/alerts.mjs told the page: shown by Android when the app is in the background. */
+    @JavascriptInterface
+    public void notice(String json) {
+        main.post(() -> {
+            try {
+                Notices.get(activity).take(new JSONObject(json));
+            } catch (JSONException e) {
+                Log.w("OTS3", "notice from the page: " + e);
+            }
+        });
+    }
+
+    /** Whether silence plays in the background, so that the phone does not stop us. */
+    @JavascriptInterface
+    public void setSteady(boolean on) {
+        Background.setSteady(on);
     }
 
     /** Opens Android's page, or asks, for one of these: "notices", "battery", "autostart", "app". */

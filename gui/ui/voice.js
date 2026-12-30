@@ -5,7 +5,6 @@ import { keyName } from "./keys.js";
 import { memberMenu } from "./people.js";
 import { canShare, openShare, sharingNow, stopSharing, streamOf } from "./share.js";
 import { openPanel } from "./shell.js";
-import { songOf, songsKey } from "./songs.js";
 import { boardButton } from "./sounds.js";
 
 const $ = (id) => document.getElementById(id);
@@ -88,7 +87,6 @@ const voiceState = (c) => {
   const mine = c.id === selfId();
   const v = S.state.voice;
   if (c.isMuted) return ["你把他静音了", "speaker-slash:fill", "warn"];
-  if (songOf(c.id)) return [songOf(c.id), "music-notes:fill", "ice"];
   if (c.isAway) return [c.awayMessage ? `离开，${c.awayMessage}` : "离开", "moon:fill", "gold"];
   if (mine ? v.outputMuted : c.isOutputMuted) return ["没在听", "speaker-slash:fill", "bad"];
   if (mine && !v.active) return ["语音没开", "microphone-slash:fill", "bad"];
@@ -111,12 +109,12 @@ export function renderPanel() {
   p.stats.textContent = !v.active ? "语音没开" : [`${st?.codec ?? "Opus"} ${Math.round(st?.bitrateKbps ?? 0)} kbps`, S.state.self?.pingMs != null ? `${Math.round(S.state.self.pingMs)} ms` : "", loss >= 0.1 ? `丢包 ${loss.toFixed(1)}%` : ""].filter(Boolean).join(" · ");
   p.stats.classList.toggle("warn", loss >= 3);
 
-  if (changed("voices", [S.state.streams.list, Boolean(S.state.streams.mine), members, v.inputMuted, v.outputMuted, v.active, isPhone(), songsKey()])) {
+  if (changed("voices", [S.state.streams.list, Boolean(S.state.streams.mine), members, v.inputMuted, v.outputMuted, v.active, isPhone()])) {
     p.list.replaceChildren(...members.map((c) => {
       const [text, icon, tone] = voiceState(c);
       const mine = c.id === selfId();
       const node = h("button", { class: "voice", dataset: { client: c.id }, onclick: (e) => { if (!mine) memberMenu(c, e.currentTarget, e); } },
-        avatar(c, isPhone() ? 76 : 42), h("span", { class: "voice-text" }, h("b", {}, c.nickname), h("small", { dataset: { idle: text, ...(songOf(c.id) ? { song: "" } : {}) } }, text)),
+        avatar(c, isPhone() ? 76 : 42), h("span", { class: "voice-text" }, h("b", {}, c.nickname), h("small", { dataset: { idle: text } }, text)),
         streamOf(c.id) || (mine && S.state.streams.mine) ? h("span", { class: "state ice shares", title: "在共享屏幕" }, ic("monitor:fill", 18)) : null,
         h("span", { class: `state ${tone}`, title: text }, ic(icon, 18)), h("span", { class: "lvl", "aria-hidden": "true" }, h("i"), h("i"), h("i"), h("i"), h("i")));
       if (!mine) onHold(node, (e) => memberMenu(c, node, e));
@@ -173,13 +171,12 @@ export function renderStrip() {
       h("button", { class: "round flat strip-mic", onclick: toggleMic }), h("button", { class: "round flat strip-sound", onclick: toggleSound }), h("button", { class: "round hang strip-leave", onclick: leaveVoice }));
   }
   const v = S.state.voice;
-  const sounding = peopleIn(hereId()).filter((c) => isSpeaking(c.id));
-  const talking = sounding.filter((c) => !songOf(c.id));
+  const talking = peopleIn(hereId()).filter((c) => isSpeaking(c.id));
   const whispering = S.state.whispersIn.map((id) => S.state.clients.find((c) => c.id === id)?.nickname).filter(Boolean);
   strip.dataset.state = !v.active ? "off" : v.inputMuted ? "muted" : "live";
   strip.classList.toggle("talking", talking.length > 0);
   strip.querySelector("b").textContent = channelById(hereId())?.name ?? "语音";
-  strip.querySelector("small").textContent = !v.active ? "语音没开" : whispering.length ? `${whispering[0]} 在对你密语` : talking.length ? `${talking.slice(0, 2).map((c) => c.nickname).join("、")} 正在说话` : sounding.length ? "正在放歌" : v.inputMuted ? "你已闭麦" : "没有人说话";
+  strip.querySelector("small").textContent = !v.active ? "语音没开" : whispering.length ? `${whispering[0]} 在对你密语` : talking.length ? `${talking.slice(0, 2).map((c) => c.nickname).join("、")} 正在说话` : v.inputMuted ? "你已闭麦" : "没有人说话";
   if (!changed("strip", [v.active, v.inputMuted, v.outputMuted])) return;
   const set = (cls, icon, label) => { const b = strip.querySelector(cls); b.replaceChildren(ic(icon, 21)); b.setAttribute("aria-label", label); b.title = label; };
   set(".strip-mic", v.active && !v.inputMuted ? "microphone:fill" : "microphone-slash:fill", !v.active ? "打开语音" : v.inputMuted ? "打开麦克风" : "闭麦");
@@ -200,7 +197,7 @@ export function renderSpeaking() {
     const live = now.has(Number(node.dataset.client ?? node.dataset.member));
     node.classList.toggle("live", live);
     const text = node.querySelector(":scope > .voice-text > small");
-    if (text) text.textContent = live && text.dataset.song === undefined ? "正在说话" : text.dataset.idle;
+    if (text) text.textContent = live ? "正在说话" : text.dataset.idle;
   }
 }
 

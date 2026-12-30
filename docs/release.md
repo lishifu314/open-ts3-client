@@ -1,6 +1,6 @@
 # 发布新版本
 
-推送到 `main` 之后，GitHub 会先跑测试。`package.json` 里的版本号如果还没发过，就接着打包手机版和电脑版，建一个 Release；客户端会提示大家有新版本。流程在 [`.github/workflows/release.yml`](../.github/workflows/release.yml)。
+推送到 `main` 之后，GitHub 会先跑测试。`package.json` 里的版本号如果还没发过，就接着打包手机版，建一个 Release；客户端会提示大家有新版本。流程在 [`.github/workflows/release.yml`](../.github/workflows/release.yml)。
 
 ## 每次发布
 

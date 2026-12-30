@@ -1,7 +1,6 @@
 // The small windows over games, always on top, and the mouse goes through them:
-// who is talking (gui/overlay.html) and the lyrics (gui/lyrics.html). A game in
-// exclusive full screen draws over every window, so they show only in
-// borderless or windowed mode.
+// who is talking (gui/overlay.html). A game in exclusive full screen draws over
+// every window, so they show only in borderless or windowed mode.
 import { BrowserWindow, screen } from "electron";
 
 export class OverlayWindow {
@@ -64,10 +63,3 @@ const corner = (right, bottom) => ({ x, y, width, height }) => {
 };
 /** For who is talking: the corners of the screen. */
 export const CORNERS = { tl: corner(false, false), tr: corner(true, false), bl: corner(false, true), br: corner(true, true) };
-
-const line = (bottom) => ({ x, y, width, height }) => {
-  const wide = Math.min(1100, width * 0.8);
-  return { x: x + (width - wide) / 2, y: bottom ? y + height - 150 : y + 10, width: wide, height: 140 };
-};
-/** For the lyrics: in the middle, above or below. */
-export const LINES = { top: line(false), bottom: line(true) };

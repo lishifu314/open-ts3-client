@@ -14,7 +14,7 @@ import { checkPhone, devices, disconnect, onRefreshDevices, openDiagnostics, ren
 import { openPanel, openPrivate, setPage, showChat } from "./ui/shell.js";
 import { onSignal, forgetShares, renderShareBar, renderStage, resetShares, wireStage } from "./ui/share.js";
 import { onAlert, renderAlerts } from "./ui/alerts.js";
-import { renderSongs, wireSongs } from "./ui/songs.js";
+import { renderPhone } from "./ui/phone.js";
 import { renderSounds } from "./ui/sounds.js";
 import { stripHere, wireStrip } from "./ui/strips.js";
 import { renderPages, wireSwipes } from "./ui/swipe.js";
@@ -163,7 +163,7 @@ function renderAll() {
   show("musicView", seen("music"));
   show("mePage", seen("me"));
   show("panel", on);
-  show("strip", on && stripHere("voiceStrip"));
+  show("strip", on && stripHere());
   show("rail", true);
 
   if (!on && seen("channels")) renderLogin();
@@ -172,7 +172,6 @@ function renderAll() {
     if (seen("channels")) renderChannels();
     if (seen("private")) renderPrivateList();
     if (page === "channels" || page === "private") renderChat();
-    renderSongs();
     renderSounds();
     renderShareBar();
     renderStage();
@@ -185,6 +184,7 @@ function renderAll() {
   renderLive();
   renderNotices();
   renderAlerts();
+  renderPhone();
   renderUpdate();
   renderPages();
   if (changed("voiceError", s.voice.error || "") && s.voice.error) toast(s.voice.error, { icon: "microphone-slash:fill", tone: "bad", stay: 8000 });
@@ -245,9 +245,7 @@ function wire() {
   wireKeys();
   wireStage();
   wireSwipes({ moved: () => { if (S.state?.settings.musicUrl) renderMusic(); } });
-  wireSongs();
-  wireStrip($("strip"), "voiceStrip");
-  wireStrip($("songStrip"), "songStrip");
+  wireStrip($("strip"));
   // The lists end above whatever stands at the bottom.
   new ResizeObserver(([e]) => $("app").style.setProperty("--bottom", `${Math.round(e.borderBoxSize[0].blockSize)}px`)).observe(document.querySelector(".bottom"), { box: "border-box" });
   onRender(renderAll);

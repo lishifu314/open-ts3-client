@@ -1,5 +1,5 @@
 # Every push is tested. A push with a new version in package.json is also built
-# and becomes a release: the Android app and the Windows installer.
+# and becomes a release with the Android app.
 name: 测试和发布
 
 on:
@@ -89,29 +89,9 @@ jobs:
           path: open-ts3-client-*.apk
           if-no-files-found: error
 
-  windows:
-    name: 电脑版
-    needs: test
-    if: needs.test.outputs.new == 'true'
-    runs-on: windows-latest
-    steps:
-      - uses: actions/checkout@v7
-      - uses: actions/setup-node@v7
-        with:
-          node-version: 22
-      - run: npm ci --no-audit --no-fund
-      - run: npx --yes electron-builder@26.18.0 --win --publish never
-        env:
-          CSC_IDENTITY_AUTO_DISCOVERY: "false"
-      - uses: actions/upload-artifact@v7
-        with:
-          name: windows
-          path: dist/open-ts3-client-*.exe
-          if-no-files-found: error
-
   release:
     name: 发布
-    needs: [test, android, windows]
+    needs: [test, android]
     runs-on: ubuntu-latest
     permissions:
       contents: write

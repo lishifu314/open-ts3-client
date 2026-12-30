@@ -42,6 +42,7 @@ const actions = {
     if (text !== false) await attempt(() => act("poke", { clientID: c.id, uid: c.uid, text }), "戳过了")();
   },
   mute: (c) => attempt(() => act("mute-client", { clientID: c.id, muted: !fresh(c).isMuted }))(),
+  quiet: (c) => attempt(() => act("contact", { uid: c.uid, name: c.nickname, quiet: !S.state.contacts[c.uid]?.quiet }))(),
   friend: (c) => attempt(() => act("contact", { uid: c.uid, name: c.nickname, friend: !S.state.contacts[c.uid]?.friend }))(),
   talker: (c) => attempt(() => act("talker", { clientID: c.id, allowed: !fresh(c).isTalker }))(),
   move: (c, channelID) => attempt(() => act("move-client", { clientID: c.id, channelID, password: S.local.passwords.get(channelID) }))(),
@@ -126,6 +127,7 @@ export function memberMenu(c, anchor, event = null) {
     "-",
     volumeRow(c),
     { icon: "speaker-slash", text: "只对我静音", checked: c.isMuted, run: () => actions.mute(c) },
+    c.uid ? { icon: "bell", text: "他的消息提醒我", checked: !S.state.contacts[c.uid]?.quiet, run: () => actions.quiet(c) } : null,
     c.uid ? { icon: "star", text: "好友", checked: Boolean(S.state.contacts[c.uid]?.friend), run: () => actions.friend(c) } : null,
     talkNeeded(c) || c.isTalker ? { icon: "microphone", text: "允许说话", checked: c.isTalker, run: () => actions.talker(c) } : null,
     "-",
@@ -161,6 +163,7 @@ function memberSheet(c) {
       card(
         canGroup() ? go({ left: ic("shield-check", 24), text: "给权限", value: groupsOf(c).map((g) => g.name).join("、"), more: true }, () => openGroups(c)) : null,
         line({ left: ic("speaker-slash", 24), text: "只对我静音", right: toggle(c.isMuted, "只对我静音", () => actions.mute(c)) }),
+        c.uid ? line({ left: ic("bell", 24), text: "他的消息提醒我", right: toggle(!S.state.contacts[c.uid]?.quiet, "他的消息提醒我", () => actions.quiet(c)) }) : null,
         c.uid ? line({ left: ic("star", 24), text: "好友", right: toggle(Boolean(S.state.contacts[c.uid]?.friend), "好友", () => actions.friend(c)) }) : null,
         talkNeeded(c) || c.isTalker ? line({ left: ic("microphone", 24), text: "允许说话", right: toggle(c.isTalker, "允许说话", () => actions.talker(c)) }) : null,
         go({ left: ic("info", 24), text: "详细信息", more: true }, () => showInfo(c)),

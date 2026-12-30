@@ -44,7 +44,7 @@ export function play(name, volume = S.state.settings.soundVolume) {
   } catch { /* no sound device */ }
 }
 
-/** On the phone the app itself tells what happens in the background: NoticeFeed.java. */
+/** On the phone the app itself tells what happens in the background: Notices.java. */
 const byPhone = () => Boolean(window.OTS3Shell);
 /** Away from the window: another program is in front, or the phone is locked. (On the phone the song site may have the focus.) */
 const unseen = () => document.hidden || (!byPhone() && !document.hasFocus());
@@ -84,6 +84,7 @@ function notify(n) {
 
 /** Called once for each thing that src/gui/alerts.mjs tells. */
 export function onAlert(n) {
+  if (n.notify) window.OTS3Shell?.notice?.(JSON.stringify(n)); // the second way, should the first one sleep: Notices.java
   if (!S.state) return;
   const away = unseen();
   const read = !away && reading(n.uid);

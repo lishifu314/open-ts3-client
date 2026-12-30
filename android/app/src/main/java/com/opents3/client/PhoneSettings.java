@@ -56,6 +56,10 @@ final class PhoneSettings {
                     .put("notices", activity.getSystemService(NotificationManager.class).areNotificationsEnabled())
                     .put("banners", Notices.banners(activity))
                     .put("battery", power.isIgnoringBatteryOptimizations(activity.getPackageName()))
+                    .put("service", VoiceService.isRunning())
+                    .put("told", Notices.get(activity).report())
+                    .put("away", Background.before())
+                    .put("model", Build.MODEL)
                     .put("microphone", activity.checkSelfPermission(Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED)
                     .toString();
         } catch (JSONException e) {

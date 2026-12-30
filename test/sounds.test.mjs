@@ -165,7 +165,6 @@ for (const ts6 of [true, false]) test(`the collection of a TeamSpeak ${ts6 ? 6 :
   const join = async (nickname) => {
     const c = new GuiController({ store: new AppStore(path.join(dir, nickname, "config.json")), loadAudio: false, appVersion: "test", platform: "test" });
     t.after(() => c.close());
-    c._songSiteUrl = () => "";
     await connectTo(server).call(c, { nickname, address: "stand.in" });
     return c;
   };

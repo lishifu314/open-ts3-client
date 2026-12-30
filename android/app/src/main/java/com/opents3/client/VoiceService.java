@@ -43,8 +43,11 @@ public class VoiceService extends Service {
 
     private PowerManager.WakeLock wakeLock;
     private WifiManager.WifiLock[] wifiLocks;
-    private Notices notices;
     private NoticeFeed feed;
+
+    static boolean isRunning() {
+        return running != null;
+    }
 
     static void start(Context context) {
         Intent intent = new Intent(context, VoiceService.class);
@@ -76,7 +79,9 @@ public class VoiceService extends Service {
 
     static void setInFront(boolean visible) {
         inFront = visible;
-        if (visible && running != null) running.notices.clear();
+        Notices.setInFront(visible);
+        if (visible) Background.end();
+        else Background.begin();
         if (!visible || !outdated || running == null) return;
         outdated = false;
         running.startInForeground();
@@ -86,8 +91,8 @@ public class VoiceService extends Service {
     public void onCreate() {
         super.onCreate();
         running = this;
-        notices = new Notices(this);
-        feed = new NoticeFeed(notice -> { if (!inFront) notices.show(notice); }); // else the page shows it
+        Notices notices = Notices.get(this);
+        feed = new NoticeFeed(notices::take);
         feed.start();
     }
 
@@ -100,7 +105,7 @@ public class VoiceService extends Service {
         String message = text.toString().trim();
         new Thread(() -> {
             boolean sent = NoticeFeed.send(uid, message);
-            new Handler(Looper.getMainLooper()).post(() -> notices.answered(uid, message, sent));
+            new Handler(Looper.getMainLooper()).post(() -> Notices.get(this).answered(uid, message, sent));
         }, "ots3-reply").start();
     }
 

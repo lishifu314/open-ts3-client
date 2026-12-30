@@ -81,10 +81,8 @@ export const DEFAULT_APP_SETTINGS = Object.freeze({
   closeToTray: false,
   soundGain: 80, // percent, how loud the sounds of the board go out
   soundKeys: {}, // "mine/sound-….opus" -> "Ctrl+1": keys that also work in games
-  songBar: true, // what the music bot plays, in the channel
-  songStrip: "all", // phones: where its bar is, "all" | "channels" | "off"
-  voiceStrip: "all", // and where that of our voice is: "all" | "channels"
-  lyrics: "off", // the window with the lyrics over everything: "off" | "top" | "bottom"
+  steady: true, // phones: plays silence in the background, so that the phone does not stop the app
+  voiceStrip: "all", // phones: where the bar of our voice is, "all" | "channels"
   updates: true, // look for a new version now and then
   shareQuality: "clear",
   stunServers: DEFAULT_STUN_SERVERS,
@@ -96,7 +94,6 @@ export const DEFAULT_APP_SETTINGS = Object.freeze({
 /** Small window over games: nobody, whoever talks, or the whole channel. */
 export const OVERLAY_MODES = Object.freeze(["off", "talking", "all"]);
 export const OVERLAY_CORNERS = Object.freeze(["tl", "tr", "bl", "br"]);
-export const STRIP_PLACES = Object.freeze(["all", "channels", "off"]);
 export const SHARE_QUALITIES = Object.freeze(["smooth", "clear", "game"]);
 
 const isColor = (v) => typeof v === "string" && /^#[0-9a-f]{6}$/i.test(v);
@@ -127,9 +124,10 @@ export function normalizeContact(raw) {
     name: cleanString(raw.name, 80),
     friend: Boolean(raw.friend),
     muted: Boolean(raw.muted),
+    quiet: Boolean(raw.quiet), // what this one writes makes no banner and no sound
     volume: Number.isFinite(volume) ? Math.min(200, Math.max(0, Math.round(volume))) : 100,
   };
-  return contact.friend || contact.muted || contact.volume !== 100 ? contact : null;
+  return contact.friend || contact.muted || contact.quiet || contact.volume !== 100 ? contact : null;
 }
 
 function normalizeContacts(raw) {
@@ -237,10 +235,8 @@ export function normalizeAppSettings(input = {}) {
     soundGain: within(raw.soundGain, 0, 100, defaults.soundGain),
     soundKeys: Object.fromEntries(Object.entries(raw.soundKeys && typeof raw.soundKeys === "object" && !Array.isArray(raw.soundKeys) ? raw.soundKeys : {})
       .filter(([id, key]) => /^(built-in|mine|server)\/[^/\\]{1,200}$/.test(id) && typeof key === "string" && key).slice(0, 60).map(([id, key]) => [id, key.slice(0, 60)])),
-    songBar: bool(raw.songBar, defaults.songBar),
-    songStrip: STRIP_PLACES.includes(raw.songStrip) ? raw.songStrip : defaults.songStrip,
-    voiceStrip: raw.voiceStrip !== "off" && STRIP_PLACES.includes(raw.voiceStrip) ? raw.voiceStrip : defaults.voiceStrip,
-    lyrics: ["off", "top", "bottom"].includes(raw.lyrics) ? raw.lyrics : defaults.lyrics,
+    steady: bool(raw.steady, defaults.steady),
+    voiceStrip: raw.voiceStrip === "channels" ? "channels" : defaults.voiceStrip,
     updates: bool(raw.updates, defaults.updates),
     shareQuality: SHARE_QUALITIES.includes(raw.shareQuality) ? raw.shareQuality : defaults.shareQuality,
     stunServers: normalizeStunServers(raw.stunServers),
@@ -378,7 +374,7 @@ export class AppStore {
   updateContact(uid, patch) {
     if (!/^[A-Za-z0-9+/=]{8,64}$/.test(uid)) throw new Error("成员标识不正确");
     const next = { ...(this.data.contacts[uid] ?? {}) };
-    for (const key of ["name", "friend", "muted", "volume"]) if (patch[key] !== undefined) next[key] = patch[key];
+    for (const key of ["name", "friend", "muted", "quiet", "volume"]) if (patch[key] !== undefined) next[key] = patch[key];
     const contact = normalizeContact(next);
     const { [uid]: _old, ...others } = this.data.contacts;
     this.data.contacts = contact ? { ...others, [uid]: contact } : others;

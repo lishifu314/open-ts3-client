@@ -6,7 +6,7 @@ import { openBans, openKeyList, openKeyUse, openPermissions } from "./perms.js";
 import { MODES, fromDb, toDb } from "./voice.js";
 import { keyName } from "./keys.js";
 import { play } from "./alerts.js";
-import { phoneRows, remindPhone } from "./phone.js";
+import { phoneRows, phoneState, remindPhone } from "./phone.js";
 import { stripSettings } from "./strips.js";
 import { colorPicker } from "./color.js";
 import { checkNetwork } from "./ice.js";
@@ -259,7 +259,7 @@ export function openAlerts() {
   const samples = h("div", { class: "samples" }, [["join", "有人进来"], ["leave", "有人离开"], ["message", "私聊"], ["call", "有人叫你"], ["poke", "戳一下"], ["mute", "闭麦"], ["unmute", "开麦"], ["lost", "断线"]].map(([name, text]) => h("button", { class: "chip-btn", onclick: () => play(name) }, text)));
   samples.hidden = !s.sounds;
   const all = s.channelNotices ? s.channelNotices === "all" : android();
-  const room = group("频道里的消息", segmented([{ value: "all", text: "都提醒" }, { value: "mine", text: "只提醒叫我的" }], all ? "all" : "mine", (channelNotices) => save({ channelNotices }), "频道里的消息"), hint("点歌机器人的回复不提醒。"));
+  const room = group("频道里的消息", segmented([{ value: "all", text: "都提醒" }, { value: "mine", text: "只提醒叫我的" }], all ? "all" : "mine", (channelNotices) => save({ channelNotices }), "频道里的消息"), hint("名字里带“机器人”或“bot”的不提醒。别的人可以点他的名字，关掉“他的消息提醒我”。"));
   room.hidden = !s.notify;
   const dialog = { closed: false };
   openDialog({
@@ -339,8 +339,6 @@ function openWindows() {
       group("游戏悬浮窗", segmented([{ value: "off", text: "关" }, { value: "talking", text: "谁在说话" }, { value: "all", text: "频道里所有人" }], s.overlay, (overlay) => { corner.hidden = overlay === "off"; save({ overlay }); }, "游戏悬浮窗"),
         hint("一直在最上面，鼠标点得过去。游戏要用无边框或窗口模式，独占全屏时看不到。")),
       corner,
-      group("桌面歌词", segmented([{ value: "off", text: "关" }, { value: "top", text: "屏幕上方" }, { value: "bottom", text: "屏幕下方" }], s.lyrics, (lyrics) => save({ lyrics }), "桌面歌词"),
-        hint("点歌机器人在你的频道里放歌时才出现，一样是鼠标点得过去。")),
       card(line({ text: "关掉窗口后继续运行", sub: "收到右下角的托盘里，语音不断", right: toggle(s.closeToTray, "关掉窗口后继续运行", (closeToTray) => save({ closeToTray })) })),
     ],
   });
@@ -348,8 +346,7 @@ function openWindows() {
 
 function openMusicSite() {
   const url = h("input", { class: "text-input", type: "url", value: S.state.settings.musicUrl, placeholder: "https://", "aria-label": "点歌站网址" });
-  const bar = card(line({ text: "频道里显示正在放的歌", sub: "封面、歌名和歌词，也能暂停和切歌", right: toggle(S.state.settings.songBar, "频道里显示正在放的歌", (songBar) => save({ songBar })) }));
-  openDialog({ title: "点歌站", width: 460, sheet: true, body: [url, hint("留空就不显示“点歌”。"), bar], ok: { text: "保存", run: () => api("/api/music-url", { url: url.value.trim() }) } });
+  openDialog({ title: "点歌站", width: 460, sheet: true, body: [url, hint("留空就不显示“点歌”。")], ok: { text: "保存", run: () => api("/api/music-url", { url: url.value.trim() }) } });
 }
 
 function openHistory() {
@@ -409,10 +406,11 @@ const STATS = [
 export function openDiagnostics() {
   const stats = h("section", { class: "card wrap-values" });
   const logs = h("div", { class: "logs selectable" });
+  const phone = phoneState();
   let shown = 0;
   openDialog({
     title: "诊断和日志", width: 620, height: 680, cls: "tall",
-    body: [group("语音统计", stats), group("日志", logs)],
+    body: [group("语音统计", stats), phone ? group("手机", h("p", { class: "phone-facts selectable" }, JSON.stringify(phone))) : null, group("日志", logs)],
     foot: h("button", { class: "pill", onclick: () => api("/api/logs/clear", {}).catch(fail) }, "清空日志"),
     onClose: follow(() => {
       const st = S.state.voice.stats;

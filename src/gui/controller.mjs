@@ -37,7 +37,6 @@ import { ChannelLog, ChatStore, isAvatarHash } from "./chat-store.mjs";
 import { imageType, putAvatar, takeAvatar } from "./file-store.mjs";
 import { Pictures } from "./pictures.mjs";
 import { ScreenShare } from "./screen-share.mjs";
-import { SongSite } from "./song-site.mjs";
 import { Player, SoundBox } from "./sounds.mjs";
 import { StickerBox } from "./stickers.mjs";
 import { ACTIONS, OWN_PERMISSIONS, REGULAR_GROUP } from "./ts3-actions.mjs";
@@ -54,7 +53,7 @@ const MAX_CACHED_AVATARS = 200;
 const RESUME_WAITS_MS = [0, 2_000, 5_000, 10_000, 20_000, 30_000, 60_000];
 
 /** Parts of the state that are large and change rarely; see getState(). */
-export const STATE_SECTIONS = Object.freeze(["chat", "logs", "conversations", "groups", "songs", "update"]);
+export const STATE_SECTIONS = Object.freeze(["chat", "logs", "conversations", "groups", "update"]);
 
 function emptySnapshot() {
   return { channels: [], clients: [], source: "none", limitations: [] };
@@ -165,10 +164,6 @@ export class GuiController {
     this.lacksMicrophone = false; // muted only because no microphone could be opened
     this.sounding = null; // { key, ms, at } while a sound of the board goes out
     this.placed = new Map(); // file name -> where this server has the sticker
-    this.songSite = new SongSite({
-      onChange: () => { this._touch("songs"); this._scheduleBroadcast(20); },
-      onLog: (line) => this.addLog("info", line),
-    });
     this.updates = new Updates({ platform, dir: this._dataDir("updates"), onChange: () => { this._touch("update"); this._scheduleBroadcast(20); } });
     this.updates.follow(this.settings.updates);
     this.alerts = new Alerts(this);
@@ -366,7 +361,6 @@ export class GuiController {
       logs: () => this.logs.map((entry) => ({ ...entry })),
       conversations: () => this._conversations(),
       groups: () => this._groups(),
-      songs: () => this.songSite.state(),
       update: () => this.updates.found,
     };
     for (const name of STATE_SECTIONS) {
@@ -975,7 +969,6 @@ export class GuiController {
       if (client) await client.disconnect({ reasonMessage: "connect failed" }).catch(() => {});
       this.snapshot = emptySnapshot();
       this.snapshotSource = "none";
-      this.songSite.close();
       this.phase = "disconnected";
       this.error = message;
       this.addLog("error", `连接失败：${message}`);
@@ -1007,7 +1000,6 @@ export class GuiController {
     this._saveChats();
     this._forgetSession();
     this.notices = kicks; // still worth showing on the sign-in page
-    this.songSite.close();
   }
 
   /** After every (re)connect: see the people in all channels, and what we may do. */
@@ -1017,16 +1009,6 @@ export class GuiController {
     if (this.away) updateClient(client, { isAway: true, awayMessage: this.away.message }).catch(() => {});
     this._refreshOwnPermissions();
     this._applyContacts();
-    this._followSongs();
-  }
-
-  /** What the bot plays, from the song-request site, while we are on a server. */
-  _followSongs() {
-    this.songSite.open(this.client && this.settings.songBar ? this._songSiteUrl() : "");
-  }
-
-  _songSiteUrl() {
-    return this.settings.musicUrl;
   }
 
   _attachClientEvents(client) {
@@ -1386,10 +1368,10 @@ export class GuiController {
     stringField(payload, "muteKey", next, 40);
     stringField(payload, "globalMuteKey", next, 60);
     // Checked by normalizeAppSettings: what does not fit becomes the default.
-    for (const key of ["channelNotices", "songStrip", "voiceStrip", "snow", "snowColor", "backColor", "accentColor", "uiScale", "soundVolume", "overlay", "overlayCorner", "lyrics", "soundGain", "soundKeys", "shareQuality", "stunServers", "turnServer", "turnUser", "turnPassword"]) {
+    for (const key of ["channelNotices", "steady", "voiceStrip", "snow", "snowColor", "backColor", "accentColor", "uiScale", "soundVolume", "overlay", "overlayCorner", "soundGain", "soundKeys", "shareQuality", "stunServers", "turnServer", "turnUser", "turnPassword"]) {
       if (Object.hasOwn(payload, key)) next[key] = payload[key];
     }
-    for (const key of ["snowfall", "sounds", "notify", "showPictures", "closeToTray", "songBar", "updates", "autoConnect"]) booleanField(payload, key, next);
+    for (const key of ["snowfall", "sounds", "notify", "showPictures", "closeToTray", "updates", "autoConnect"]) booleanField(payload, key, next);
     if (Object.hasOwn(payload, "transmitMode")) {
       if (!TRANSMIT_MODES.includes(payload.transmitMode)) throw new Error("未知的说话方式");
       next.transmitMode = payload.transmitMode;
@@ -1482,7 +1464,6 @@ export class GuiController {
     this.voice?.setTransmitMode?.(this.settings.transmitMode);
     this._followChannel();
     if (before.saveChats !== this.settings.saveChats && this.client) this._changeChatSaving();
-    if (before.songBar !== this.settings.songBar) this._followSongs();
     if (before.updates !== this.settings.updates) this.updates.follow(this.settings.updates);
     const restart = this._needsVoiceRestart(before, this.settings);
     if (enabled !== undefined) { this.store.remember({ voice: enabled }); this.voiceWaits = false; }
@@ -1675,7 +1656,6 @@ export class GuiController {
   setMusicUrl(value) {
     const musicUrl = normalizeMusicUrl(value);
     this.settings = this.store.updateSettings({ ...this.settings, musicUrl });
-    this._followSongs();
     this._emitNow();
     return musicUrl;
   }
@@ -1694,7 +1674,6 @@ export class GuiController {
     clearTimeout(this.refreshTimer);
     this.refreshTimer = null;
     clearTimeout(this.permissionTimer);
-    this.songSite.close();
     this.updates.follow(false);
     await this.disconnect().catch(() => {});
     this._saveChats();

@@ -9,19 +9,29 @@ import android.content.Context;
 import android.content.Intent;
 import android.net.Uri;
 import android.os.Build;
+import android.os.Handler;
+import android.os.Looper;
+import android.service.notification.StatusBarNotification;
 import android.util.Log;
 
+import org.json.JSONException;
 import org.json.JSONObject;
 
 import java.util.ArrayDeque;
 import java.util.Deque;
 import java.util.HashMap;
+import java.util.LinkedHashMap;
 import java.util.Map;
 
 /**
  * Messages, pokes and calls while the app is in the background, as banners. A
  * tap opens the conversation, and one can answer right there. What is worth
- * telling is decided in src/gui/alerts.mjs. All on the main thread.
+ * telling is decided in src/gui/alerts.mjs.
+ *
+ * They come on two ways, from the service (NoticeFeed.java) and from the page,
+ * because either may be asleep; each is shown once. What became of them is
+ * remembered, so that the page can say where a missing one got stuck. All on
+ * the main thread, but for report().
  */
 final class Notices {
     static final String EXTRA_UID = "com.opents3.client.UID";
@@ -53,11 +63,29 @@ final class Notices {
         String channel = TALK;
     }
 
+    private static Notices only;
+    private static boolean inFront; // the app can be seen: the page shows them itself
+
     private final Context context;
     private final NotificationManager manager;
+    private final Handler main = new Handler(Looper.getMainLooper());
     private final Map<String, Talk> shown = new HashMap<>(); // unique id, or "#" for our channel
+    private final Map<Integer, String> heard = new LinkedHashMap<>(); // the last ones: number -> what became of it
+    private String trouble = ""; // why Android did not take the last one
+    private long testAt;
+    private String test = ""; // what became of the last test
 
-    Notices(Context context) {
+    static synchronized Notices get(Context context) {
+        if (only == null) only = new Notices(context.getApplicationContext());
+        return only;
+    }
+
+    static void setInFront(boolean visible) {
+        inFront = visible;
+        if (visible && only != null) only.clear();
+    }
+
+    private Notices(Context context) {
         this.context = context;
         manager = context.getSystemService(NotificationManager.class);
         manager.deleteNotificationChannel("messages"); // until 0.7.0
@@ -75,14 +103,60 @@ final class Notices {
         manager.createNotificationChannel(channel);
     }
 
-    /** One line from the backend. */
-    void show(JSONObject n) {
+    /** One notice from the backend, on either way. */
+    void take(JSONObject n) {
+        int number = n.optInt("id");
+        boolean isTest = "test".equals(n.optString("kind"));
+        synchronized (this) {
+            if (number == 0 || heard.containsKey(number)) return;
+            while (heard.size() >= 60) heard.remove(heard.keySet().iterator().next());
+            heard.put(number, "");
+            if (isTest) testAt = System.currentTimeMillis();
+        }
+        if (inFront) {
+            became(number, isTest, "front");
+            return;
+        }
+        trouble = "";
+        String tag;
+        try {
+            tag = show(n);
+        } catch (Exception e) {
+            Log.w(TAG, "notification not shown", e);
+            trouble = String.valueOf(e);
+            became(number, isTest, "error");
+            return;
+        }
+        became(number, isTest, "given");
+        // Android takes it without a word also when it does not show it.
+        main.postDelayed(() -> became(number, isTest, there(tag) ? "shown" : inFront ? "front" : "hidden"), 900);
+    }
+
+    private synchronized void became(int number, boolean isTest, String what) {
+        heard.put(number, what);
+        if (isTest) test = what;
+    }
+
+    private boolean there(String tag) {
+        for (StatusBarNotification n : manager.getActiveNotifications()) if (tag.equals(n.getTag())) return true;
+        return false;
+    }
+
+    /** For PhoneSettings.state(). */
+    synchronized JSONObject report() throws JSONException {
+        JSONObject counts = new JSONObject();
+        for (String what : heard.values()) counts.put(what, counts.optInt(what) + 1);
+        return new JSONObject().put("counts", counts).put("trouble", trouble).put("test", test).put("testAt", testAt);
+    }
+
+    private String show(JSONObject n) {
         String uid = n.optString("uid");
         String text = n.optString("text");
         boolean quiet = n.optBoolean("quiet");
         if (uid.isEmpty()) {
-            post(APP, builder(STATE, "").setContentTitle(n.optString("title")).setContentText(text));
-            return;
+            boolean loud = "test".equals(n.optString("kind"));
+            manager.notify(APP, ID, builder(loud ? quiet ? QUIET : TALK : STATE, "").setContentTitle(n.optString("title")).setContentText(text).build());
+            return APP;
         }
         Talk talk = shown.get(uid);
         if (talk == null) shown.put(uid, talk = new Talk());
@@ -92,6 +166,7 @@ final class Notices {
         if ("poke".equals(n.optString("kind"))) text = text.isEmpty() ? "戳了你一下" : "戳了你一下：" + text;
         add(talk, new Line(who.isEmpty() ? n.optString("title") : who, text.isEmpty() ? " " : text, n.optLong("at", System.currentTimeMillis())));
         draw(uid, talk, false);
+        return uid;
     }
 
     /** Our own answer goes under the message; without it Android keeps turning its wheel. */
@@ -99,7 +174,11 @@ final class Notices {
         Talk talk = shown.get(uid);
         if (talk == null) shown.put(uid, talk = new Talk());
         add(talk, new Line(null, sent ? text : "没发出去：" + text, System.currentTimeMillis()));
-        draw(uid, talk, true);
+        try {
+            draw(uid, talk, true);
+        } catch (Exception e) {
+            Log.w(TAG, "answer not shown: " + e);
+        }
     }
 
     private static void add(Talk talk, Line line) {
@@ -119,12 +198,13 @@ final class Notices {
         Intent reply = new Intent(context, VoiceService.class).setAction(VoiceService.ACTION_REPLY).putExtra(EXTRA_UID, uid)
                 .setData(Uri.fromParts("talk", uid, null)); // or two conversations would share one intent
         int flags = PendingIntent.FLAG_UPDATE_CURRENT | (Build.VERSION.SDK_INT >= 31 ? PendingIntent.FLAG_MUTABLE : 0);
-        post(uid, builder(talk.channel, uid)
+        manager.notify(uid, ID, builder(talk.channel, uid)
                 .setStyle(style)
                 .setCategory(Notification.CATEGORY_MESSAGE)
                 .setOnlyAlertOnce(silently)
                 .addAction(new Notification.Action.Builder(null, "回复", PendingIntent.getService(context, 3, reply, flags))
-                        .addRemoteInput(input).build()));
+                        .addRemoteInput(input).build())
+                .build());
     }
 
     private Notification.Builder builder(String channel, String uid) {
@@ -136,14 +216,6 @@ final class Notices {
                 .setAutoCancel(true)
                 .setShowWhen(true)
                 .setContentIntent(PendingIntent.getActivity(context, 4, open, PendingIntent.FLAG_IMMUTABLE | PendingIntent.FLAG_UPDATE_CURRENT));
-    }
-
-    private void post(String tag, Notification.Builder builder) {
-        try {
-            manager.notify(tag, ID, builder.build());
-        } catch (Exception e) {
-            Log.w(TAG, "notification not shown: " + e);
-        }
     }
 
     /** Back in the app: they are seen. */

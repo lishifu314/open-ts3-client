@@ -139,4 +139,24 @@ test("what is told while nobody looks", async (t) => {
   assert.deepEqual([heard[3].notify, heard[3].quiet], [false, true]);
   await until(() => lines.length === 3, "the phone's service hears all but the last");
   assert.deepEqual(lines.map((n) => n.id), [1, 2, 3]);
+
+  // Someone who is silenced: only a call by name comes. Bots are silent from the start.
+  await a.setVoice({ notify: true, sounds: true });
+  a.action("contact", { uid: heard[2].uid, name: "阿泽", quiet: true });
+  await b.sendMessage("没人听");
+  await b.action("private-message", { uid: a.getState().self.uid, text: "也没人听" });
+  await b.sendMessage("@小雪 这个听得到");
+  await until(() => heard.length === 5);
+  assert.equal(heard[4].text, "@小雪 这个听得到");
+  a.action("contact", { uid: heard[2].uid, quiet: false });
+  assert.equal(a.store.data.contacts[heard[2].uid], undefined, "nothing left to remember");
+  for (const [name, comes] of [["点歌机器人", false], ["Music Bot", false], ["TS3AudioBot", false], ["Bottle", true], ["罗伯特", true]]) {
+    const before = heard.length;
+    a.alerts.channel(name, "someone0", "正在播放");
+    assert.equal(heard.length > before, comes, name);
+  }
+
+  a.alerts.test(5);
+  await until(() => heard.at(-1).kind === "test");
+  assert.deepEqual([heard.at(-1).uid, heard.at(-1).notify], ["", true]);
 });

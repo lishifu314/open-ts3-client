@@ -735,16 +735,9 @@ export const ACTIONS = {
   "sound-share": (c, p) => shareSound(c, String(p.file), c.sounds.read(String(p.file))),
   async "sound-keep"(c, p) { return c.sounds.add(String(p.file), await readSound(c, "server", String(p.file))); },
 
-  /* ---- what the music bot plays ---- */
-
-  async "song-order"(c, p) {
-    await c.songSite.order(String(p.bot), String(p.what), p.value);
-    return {};
-  },
-  async "song-lyrics"(c, p) { return { lines: await c.songSite.lyrics(String(p.key)) }; },
-
   /* ---- new versions ---- */
 
+  "alert-test": (c) => { c.alerts.test(8000); },
   "update-check": async (c) => ({ found: await c.updates.check() }),
   "update-download": (c) => { c.updates.download(); },
   "update-cancel": (c) => { c.updates.cancel(); },
