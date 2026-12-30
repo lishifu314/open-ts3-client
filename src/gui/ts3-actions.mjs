@@ -710,6 +710,10 @@ export const ACTIONS = {
     return {};
   },
 
+  /* ---- new versions ---- */
+
+  "update-check": async (c) => ({ found: await c.updates.check() }),
+
   /* ---- screen share, TeamSpeak 6 ---- */
 
   "share-start": (c, p) => shareAction(c, (s) => s.publish({ name: text(p.name, "名字", { max: 200 }), audio: p.audio, source: p.source, ask: p.ask })),

@@ -10,6 +10,7 @@ export const S = {
     peer: "", // unique id of the open private conversation
     peerName: "",
     panelOpen: false, // voice panel as a sheet
+    sliding: "", // the page that a finger is pulling in: ui/swipe.js
     formOpen: false,
     search: "",
     expanded: new Set(), // channels whose people are listed

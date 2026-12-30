@@ -23,7 +23,8 @@ const ICONS = {
     speaker-slash star user user-circle user-switch users-three waveform wrench arrows-left-right hand-palm
     chats house game-controller sword crosshair trophy campfire film-slate book-open graduation-cap code
     briefcase airplane coffee heart lock-key bell hourglass-medium flag paint-brush headphones hash
-    file file-zip file-text file-audio file-video chat-teardrop-text warning-circle funnel clock-counter-clockwise monitor monitor-play palette app-window check-circle info`,
+    file file-zip file-text file-audio file-video chat-teardrop-text warning-circle funnel clock-counter-clockwise monitor monitor-play palette app-window check-circle info
+    download-simple`,
 };
 
 const out = {};

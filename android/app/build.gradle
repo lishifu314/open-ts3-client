@@ -15,8 +15,8 @@ android {
         applicationId = "com.opents3.client"
         minSdk = 26
         targetSdk = 36
-        versionCode = 11
-        versionName = "0.6.1"
+        versionCode = 12
+        versionName = "0.6.2"
         ndk {
             abiFilters.addAll(appAbis)
         }
@@ -36,11 +36,25 @@ android {
         }
     }
 
+    // The workflow that publishes brings its keystore along. It is the debug key
+    // of the computer the first versions were built on, or phones would refuse
+    // the update.
+    def ownKey = System.getenv("OTS3_KEYSTORE")
+    signingConfigs {
+        if (ownKey) {
+            published {
+                storeFile = file(ownKey)
+                storePassword = "android"
+                keyAlias = "androiddebugkey"
+                keyPassword = "android"
+            }
+        }
+    }
+
     buildTypes {
         release {
             minifyEnabled = false
-            // Signed with the debug key so the release APK installs directly; use your own keystore to publish.
-            signingConfig = signingConfigs.debug
+            signingConfig = ownKey ? signingConfigs.published : signingConfigs.debug
         }
     }
 

@@ -368,6 +368,7 @@ function buildAssets() {
     private: true,
     type: "module",
     main: "main.mjs",
+    repository: pkg.repository, // where new versions are: src/gui/updates.mjs
   }, null, 2)}\n`);
   fs.copyFileSync(path.join(ANDROID, "node", "main.mjs"), path.join(ASSETS, "main.mjs"));
   let files = 2;

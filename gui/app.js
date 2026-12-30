@@ -14,7 +14,9 @@ import { devices, disconnect, onRefreshDevices, openDiagnostics, renderLive, ren
 import { openPanel, openPrivate, setPage, showChat } from "./ui/shell.js";
 import { onSignal, forgetShares, renderShareBar, renderStage, resetShares, wireStage } from "./ui/share.js";
 import { renderAlerts } from "./ui/alerts.js";
+import { wireSwipes } from "./ui/swipe.js";
 import { applyTheme } from "./ui/theme.js";
+import { renderUpdate } from "./ui/update.js";
 import { renderPanel, renderSpeaking, renderStrip, wireKeys } from "./ui/voice.js";
 
 const $ = (id) => document.getElementById(id);
@@ -83,10 +85,10 @@ function renderMusic() {
   $("musicRetry").hidden = !music.available || !failed;
   $("musicOpen").hidden = music.available && !failed;
   if (url) $("musicOpen").href = url;
-  $("musicMessage").textContent = !music.available ? "点歌站要在应用里才能直接显示" : failed ? "点歌站打不开" : "正在打开点歌站…";
+  $("musicMessage").textContent = !music.available ? "点歌站要在应用里才能直接显示" : failed ? "点歌站打不开" : phase === "ready" ? "" : "正在打开点歌站…";
   $("musicDetail").textContent = failed ? detail : "";
   // The site is a native view above this page: hide it under anything that opens.
-  music.set({ visible: S.local.page === "music" && !overlayOpen() && !(S.local.panelOpen && !panelDocked()), url });
+  music.set({ visible: S.local.page === "music" && !S.local.sliding && !overlayOpen() && !(S.local.panelOpen && !panelDocked()), url });
 }
 
 /* ---------------- pokes, whispers, kicks ---------------- */
@@ -143,21 +145,22 @@ function renderAll() {
   document.title = unread ? `(${unread}) TS3 语音` : "TS3 语音";
 
   const show = (id, visible) => { $(id).hidden = !visible; };
-  show("login", !on && page === "channels");
-  show("listChannels", on && page === "channels");
-  show("listPrivate", on && page === "private");
+  const seen = (name) => page === name || S.local.sliding === name; // two at once while a finger moves them
+  show("login", !on && seen("channels"));
+  show("listChannels", on && seen("channels"));
+  show("listPrivate", on && seen("private"));
   show("chatView", on && (page === "channels" || page === "private"));
-  show("musicView", page === "music");
-  show("mePage", page === "me");
+  show("musicView", seen("music"));
+  show("mePage", seen("me"));
   show("panel", on);
   show("strip", on);
   show("rail", true);
 
-  if (!on && page === "channels") renderLogin();
+  if (!on && seen("channels")) renderLogin();
   if (on) {
     renderHeads();
-    if (page === "channels") renderChannels();
-    if (page === "private") renderPrivateList();
+    if (seen("channels")) renderChannels();
+    if (seen("private")) renderPrivateList();
     if (page === "channels" || page === "private") renderChat();
     renderShareBar();
     renderStage();
@@ -165,11 +168,12 @@ function renderAll() {
     renderStrip();
     renderSpeaking();
   }
-  if (page === "me") renderMe();
+  if (seen("me")) renderMe();
   renderMusic();
   renderLive();
   renderNotices();
   renderAlerts();
+  renderUpdate();
   if (changed("voiceError", s.voice.error || "") && s.voice.error) toast(s.voice.error, { icon: "microphone-slash:fill", tone: "bad", stay: 8000 });
 }
 
@@ -227,6 +231,7 @@ function wire() {
   wireChat();
   wireKeys();
   wireStage();
+  wireSwipes();
   onRender(renderAll);
 }
 

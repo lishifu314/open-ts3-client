@@ -9,6 +9,7 @@ import { colorPicker } from "./color.js";
 import { checkNetwork } from "./ice.js";
 import { QUALITY, canShare, onShareHelp } from "./share.js";
 import { ACCENT_COLORS, BACK_COLORS, SNOW_COLORS, applyTheme } from "./theme.js";
+import { openAbout, updateCard } from "./update.js";
 
 const $ = (id) => document.getElementById(id);
 export const devices = { inputs: [], outputs: [], sinkSupported: true };
@@ -26,7 +27,7 @@ export function renderMe() {
   const s = S.state.settings;
   const groups = (S.state.groups?.server ?? []).filter((g) => me?.serverGroups.includes(g.id));
   const last = S.state.profiles.find((p) => p.id === S.state.lastProfileId);
-  if (!changed("me", [me, S.state.self?.away, S.state.self?.nickname, v.inputMuted, v.outputMuted, v.active, s.musicUrl, s.uiScale, s.sounds, s.shareQuality, s.overlay, groups, online(), S.state.permissions, last?.nickname, S.state.server?.name])) return;
+  if (!changed("me", [me, S.state.self?.away, S.state.self?.nickname, v.inputMuted, v.outputMuted, v.active, s.musicUrl, s.uiScale, s.sounds, s.shareQuality, s.overlay, S.state.update?.version ?? "", groups, online(), S.state.permissions, last?.nickname, S.state.server?.name])) return;
   const name = me?.nickname ?? S.state.self?.nickname ?? last?.nickname ?? "还没连接";
   const away = S.state.self?.away;
   const status = (icon, text, on, onclick) => h("button", { class: "status glass", "aria-pressed": String(on), onclick }, ic(`${icon}${on ? ":fill" : ""}`, 24), text);
@@ -44,6 +45,7 @@ export function renderMe() {
       entry("key", "amber", "使用权限密钥", openKeyUse),
       can("b_virtualserver_token_list") ? entry("clock-counter-clockwise", "teal", "没用过的密钥", openKeyList) : null,
       can("b_client_ban_list", "b_client_complain_list") ? entry("prohibit", "rose", "封禁和投诉", openBans) : null) : null,
+    updateCard(tile(["download-simple", "green"], 34)),
     card(
       entry("waveform", "teal", "麦克风和扬声器", openAudio),
       android() ? null : entry("keyboard", "slate", "快捷键", openKeys),
@@ -56,7 +58,7 @@ export function renderMe() {
       entry("identification-card", "indigo", "身份备份", openIdentity),
       entry("wrench", "slate", "诊断和日志", openDiagnostics)),
     online() ? card(h("button", { class: "line danger center", onclick: disconnect }, h("b", {}, `断开 ${S.state.server.name}`))) : null,
-    h("p", { class: "hint center" }, `版本 ${S.state.app.version}`)));
+    h("button", { class: "text-btn version", onclick: openAbout }, `版本 ${S.state.app.version}`)));
 }
 
 async function rename() {

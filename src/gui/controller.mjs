@@ -40,6 +40,7 @@ import { ScreenShare } from "./screen-share.mjs";
 import { StickerBox } from "./stickers.mjs";
 import { ACTIONS, OWN_PERMISSIONS, REGULAR_GROUP } from "./ts3-actions.mjs";
 import { explainError } from "./ts3-errors.mjs";
+import { Updates } from "./updates.mjs";
 
 const MAX_LOGS = 200;
 const MAX_NOTICES = 30;
@@ -47,7 +48,7 @@ const SPEAKING_TTL_MS = 900;
 const MAX_AVATAR_BYTES = 2 * 1024 * 1024;
 const MAX_CACHED_AVATARS = 200;
 /** Parts of the state that are large and change rarely; see getState(). */
-export const STATE_SECTIONS = Object.freeze(["chat", "logs", "conversations", "groups"]);
+export const STATE_SECTIONS = Object.freeze(["chat", "logs", "conversations", "groups", "update"]);
 
 function emptySnapshot() {
   return { channels: [], clients: [], source: "none", limitations: [] };
@@ -154,6 +155,8 @@ export class GuiController {
     this.pictures = new Pictures(this._dataDir("pictures"));
     this.stickers = new StickerBox(this._dataDir("stickers"));
     this.placed = new Map(); // file name -> where this server has the sticker
+    this.updates = new Updates({ platform, onChange: () => { this._touch("update"); this._scheduleBroadcast(20); } });
+    this.updates.follow(this.settings.updates);
     this.share = null; // ScreenShare of the current connection
     this.signalListeners = new Set();
     this.channelPasswords = new Map(); // channel id -> password that let us in
@@ -342,6 +345,7 @@ export class GuiController {
       logs: () => this.logs.map((entry) => ({ ...entry })),
       conversations: () => this._conversations(),
       groups: () => this._groups(),
+      update: () => this.updates.found,
     };
     for (const name of STATE_SECTIONS) {
       if (known && known[name] === this.revisions[name]) continue;
@@ -1284,7 +1288,7 @@ export class GuiController {
     for (const key of ["snow", "snowColor", "backColor", "accentColor", "uiScale", "soundVolume", "overlay", "overlayCorner", "shareQuality", "stunServers", "turnServer", "turnUser", "turnPassword"]) {
       if (Object.hasOwn(payload, key)) next[key] = payload[key];
     }
-    for (const key of ["snowfall", "sounds", "notify", "showPictures", "closeToTray"]) booleanField(payload, key, next);
+    for (const key of ["snowfall", "sounds", "notify", "showPictures", "closeToTray", "updates"]) booleanField(payload, key, next);
     if (Object.hasOwn(payload, "transmitMode")) {
       if (!TRANSMIT_MODES.includes(payload.transmitMode)) throw new Error("未知的说话方式");
       next.transmitMode = payload.transmitMode;
@@ -1377,6 +1381,7 @@ export class GuiController {
     this.voice?.setTransmitMode?.(this.settings.transmitMode);
     this._followChannel();
     if (before.saveChats !== this.settings.saveChats && this.client) this._changeChatSaving();
+    if (before.updates !== this.settings.updates) this.updates.follow(this.settings.updates);
     const restart = this._needsVoiceRestart(before, this.settings);
 
     if (enabled === false) {
@@ -1564,6 +1569,7 @@ export class GuiController {
     clearTimeout(this.refreshTimer);
     this.refreshTimer = null;
     clearTimeout(this.permissionTimer);
+    this.updates.follow(false);
     await this.disconnect().catch(() => {});
     this._saveChats();
     await this.voiceOp.catch(() => {});

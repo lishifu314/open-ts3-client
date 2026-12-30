@@ -6,6 +6,7 @@ defaults.local.json
 identity.txt
 .identity*
 coverage/
+dist/
 docs/*.zip
 docs/impl-notes.md
 *.apk

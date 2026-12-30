@@ -1,0 +1,31 @@
+# The desktop app as one installer: npx electron-builder --win (see .github/workflows/release.yml)
+appId: com.opents3.client
+productName: open-ts3-client   # also names the folder with the app's data: do not change it
+directories:
+  output: dist
+  buildResources: electron
+files:
+  - src/**/*
+  - gui/**/*
+  - electron/**/*
+  - package.json
+  - LICENSE
+  - THIRD_PARTY_NOTICES.md
+  - "{defaults.local.json}"
+extraMetadata:
+  main: electron/main.mjs
+electronLanguages: [zh-CN, en-US]
+npmRebuild: false
+publish: null   # the workflow makes the release
+win:
+  target: [{ target: nsis, arch: [x64] }]
+  icon: electron/icon.png
+  artifactName: open-ts3-client-${version}-windows.${ext}
+nsis:
+  oneClick: true          # no questions: a newer one simply goes over the old one
+  perMachine: false       # no administrator needed
+  shortcutName: TS3 语音
+  deleteAppDataOnUninstall: false
+linux:
+  target: [dir]
+  icon: electron/icon.png

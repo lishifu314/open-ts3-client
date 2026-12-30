@@ -18,6 +18,7 @@ import { app, BrowserWindow, globalShortcut, ipcMain, Menu, nativeTheme, Notific
 import { GuiController } from "../src/gui/controller.mjs";
 import { createGuiServer } from "../src/gui/gui-server.mjs";
 import { AppStore } from "../src/gui/store.mjs";
+import { readPackage } from "../src/gui/updates.mjs";
 import { GlobalMute } from "./global-mute.mjs";
 import { MusicView } from "./music-view.mjs";
 import { OverlayWindow } from "./overlay-window.mjs";
@@ -86,7 +87,7 @@ let toldAboutTray = false;
 const sources = new ScreenSource({ skip: () => [overlay?.sourceId()] });
 
 function appVersion() {
-  try { return app.getVersion(); } catch { return "0.1.0"; }
+  return readPackage().version || app.getVersion(); // started from its folder, Electron would tell its own
 }
 
 async function startBackend() {

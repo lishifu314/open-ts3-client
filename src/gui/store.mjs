@@ -77,6 +77,7 @@ export const DEFAULT_APP_SETTINGS = Object.freeze({
   overlay: "off",
   overlayCorner: "tl",
   closeToTray: false,
+  updates: true, // look for a new version now and then
   shareQuality: "clear",
   stunServers: DEFAULT_STUN_SERVERS,
   turnServer: "", // host:port of a relay, for two networks that cannot reach each other
@@ -222,6 +223,7 @@ export function normalizeAppSettings(input = {}) {
     overlay: OVERLAY_MODES.includes(raw.overlay) ? raw.overlay : defaults.overlay,
     overlayCorner: OVERLAY_CORNERS.includes(raw.overlayCorner) ? raw.overlayCorner : defaults.overlayCorner,
     closeToTray: bool(raw.closeToTray, defaults.closeToTray),
+    updates: bool(raw.updates, defaults.updates),
     shareQuality: SHARE_QUALITIES.includes(raw.shareQuality) ? raw.shareQuality : defaults.shareQuality,
     stunServers: normalizeStunServers(raw.stunServers),
     turnServer: hostAndPort(raw.turnServer),

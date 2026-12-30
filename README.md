@@ -1,5 +1,11 @@
 # open-ts3-client
 
+TeamSpeak 3 和 6 的第三方客户端，电脑和手机都能用，雪花主题界面。
+
+**下载**：[最新版本](https://github.com/lishifu314/open-ts3-client/releases/latest)。手机下 `-android.apk`（Android 8 以上），电脑下 `-windows.exe`。每一版更新了什么见 [更新记录](CHANGELOG.md)。
+
+下面是给开发的人看的。
+
 一个**能真正连上 TeamSpeak 3 服务器、并能进行全双工语音对话的开源客户端 CLI**。
 
 它复用了 MIT 许可的纯协议 SDK [`@honeybbq/teamspeak`](https://github.com/HoneyBBQ/teamspeak-js) 处理 TS3 握手、RSA puzzle、UDP 加密、身份、命令和语音事件，并用官方 libopus 1.6.1 编译出的 WebAssembly（[`native/opus`](native/opus)）在 Node.js 进程内完成 Opus 编解码；本项目实现了命令行客户端、身份持久化、频道/用户展示、文字聊天、VAD、麦克风采集、扬声器播放、语音状态同步和可复现测试。
@@ -48,6 +54,8 @@ npm run gui        # 启动桌面客户端
 - **屏幕共享**（要 TeamSpeak 6 服务器）：电脑上共享整个屏幕或一个窗口，手机上共享手机屏幕，两边都能看，见下面一节。
 - **提示音和通知**：有人进出频道、私聊、戳一下、叫你或回复你、闭麦、断线都有声音；窗口不在前面时，私聊、戳一下和有人叫你会弹通知，点一下就打开那段聊天。
 - **窗口**（电脑）：游戏悬浮窗显示谁在说话，鼠标点得过去；关掉窗口后可以留在托盘里继续语音。
+- **手机手势**：左右滑动换页，在聊天里往右滑返回列表，往左滑回复那条消息。
+- **更新提醒**：每天去 GitHub 的发布页看两次，有新版本就提示，由你决定要不要下载；在 我 最下面点版本号可以关掉。
 - **说话方式**：一直开麦、说话才开、按住才开；窗口内的按键，以及电脑上在游戏里也有效的全局闭麦键。
 - **身份**：导出和导入。只认本程序和 `@honeybbq/teamspeak` 的格式，不能导入官方客户端的身份文件。
 
@@ -149,7 +157,7 @@ npm test
 npm start -- --help
 ```
 
-`npm test` 当前覆盖 **133 个单元测试**：参数解析、身份持久化、终端安全显示、等待/中止、PCM 分帧、VAD、ffmpeg 参数与滤镜链、码率档位、频道的编解码器和音质、Opus 编解码与调优、抖动缓冲（排序/去重/迟到/丢包补偿/延迟突增/回绕/重同步/自适应）、多人混音、浏览器音频桥协议、VoiceSession 的发送/接收/静音/清理逻辑、密语和按住说话、每人音量，以及界面用到的 TS3 功能（对着一个内存里的替身服务器，文件走真实 TCP；替身也能扮成 TeamSpeak 6，带 S3 文件和屏幕共享的消息）。
+`npm test` 当前覆盖 **161 个单元测试**：参数解析、身份持久化、终端安全显示、等待/中止、PCM 分帧、VAD、ffmpeg 参数与滤镜链、码率档位、频道的编解码器和音质、Opus 编解码与调优、抖动缓冲（排序/去重/迟到/丢包补偿/延迟突增/回绕/重同步/自适应）、多人混音、浏览器音频桥协议、VoiceSession 的发送/接收/静音/清理逻辑、密语和按住说话、每人音量，以及界面用到的 TS3 功能（对着一个内存里的替身服务器，文件走真实 TCP；替身也能扮成 TeamSpeak 6，带 S3 文件和屏幕共享的消息）。
 
 `npm run bench -- <录音文件> --rates 32,48,64 --out <目录>` 可离线对比各档码率的帧大小、编解码耗时，并导出解码后的音频试听。
 
@@ -415,6 +423,10 @@ src/gui/screen-share.mjs 屏幕共享的消息（TS6）
 src/gui/gui-server.mjs 本机 HTTP / SSE 服务
 gui/app.js, gui/ui/    界面：频道、聊天、成员、权限、文件、头像、设置
 gui/ui/format.js       引用、@人、表情在消息里的写法
+gui/ui/swipe.js        手机上左右滑动换页
+src/gui/updates.mjs    去发布页看有没有新版本
+.github/workflows/     推送后自动测试、打包、发布，说明在 docs/release.md
+electron-builder.yml   电脑版安装包的设置
 gui/stickers/          雪花表情，由 scripts/make-stickers.mjs 画出来
 gui/overlay.html       游戏悬浮窗的页面
 electron/              窗口、点歌站视图、全局闭麦键、悬浮窗、托盘、屏幕来源
