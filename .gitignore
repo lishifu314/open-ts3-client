@@ -1,0 +1,14 @@
+node_modules/
+.env
+defaults.local.json
+*.log
+*.log.err
+identity.txt
+.identity*
+coverage/
+docs/*.zip
+docs/impl-notes.md
+*.apk
+*.aab
+*.keystore
+*.jks

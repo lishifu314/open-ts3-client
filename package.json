@@ -1,0 +1,44 @@
+{
+  "name": "open-ts3-client",
+  "version": "0.6.1",
+  "description": "A connectable open-source TeamSpeak 3 client (CLI + Electron GUI) with full-duplex Opus voice, jitter buffer and browser audio processing, built on the MIT-licensed @honeybbq/teamspeak protocol SDK.",
+  "type": "module",
+  "license": "MIT",
+  "engines": {
+    "node": ">=22.12"
+  },
+  "main": "./src/index.mjs",
+  "exports": {
+    ".": "./src/index.mjs"
+  },
+  "bin": {
+    "open-ts3-client": "./src/cli.mjs"
+  },
+  "files": [
+    "src",
+    "gui",
+    "electron",
+    "README.md",
+    "LICENSE",
+    "THIRD_PARTY_NOTICES.md"
+  ],
+  "scripts": {
+    "start": "node src/cli.mjs",
+    "gui": "electron electron/main.mjs",
+    "smoke": "node scripts/smoke.mjs",
+    "voice-smoke": "node scripts/voice-smoke.mjs",
+    "gui-smoke": "node scripts/gui-smoke.mjs",
+    "feature-check": "node scripts/feature-check.mjs",
+    "test": "node --test",
+    "check": "node scripts/check-syntax.mjs",
+    "bench": "node scripts/bitrate-bench.mjs",
+    "android:prepare": "node scripts/android-prepare.mjs"
+  },
+  "dependencies": {
+    "@honeybbq/teamspeak": "1.0.0-beta.34",
+    "ws": "8.23.4"
+  },
+  "devDependencies": {
+    "electron": "^45.8.2"
+  }
+}

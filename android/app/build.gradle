@@ -1,0 +1,74 @@
+plugins {
+    id "com.android.application"
+}
+
+// Written by `npm run android:prepare`, so the APK only lists ABIs whose libnode.so was extracted.
+def abiFile = rootProject.file("abi-filters.txt")
+def appAbis = abiFile.exists() ? abiFile.text.trim().split(",").collect { it.trim() }.findAll { it } : ["arm64-v8a", "x86_64"]
+
+android {
+    namespace = "com.opents3.client"
+    compileSdk = 36
+    ndkVersion = "28.2.13676358"
+
+    defaultConfig {
+        applicationId = "com.opents3.client"
+        minSdk = 26
+        targetSdk = 36
+        versionCode = 11
+        versionName = "0.6.1"
+        ndk {
+            abiFilters.addAll(appAbis)
+        }
+        externalNativeBuild {
+            cmake {
+                // libnode.so needs the shared C++ runtime; CMake packages it with the app.
+                arguments "-DANDROID_STL=c++_shared"
+                cppFlags "-std=c++17"
+            }
+        }
+    }
+
+    externalNativeBuild {
+        cmake {
+            path = file("src/main/cpp/CMakeLists.txt")
+            version = "3.22.1"
+        }
+    }
+
+    buildTypes {
+        release {
+            minifyEnabled = false
+            // Signed with the debug key so the release APK installs directly; use your own keystore to publish.
+            signingConfig = signingConfigs.debug
+        }
+    }
+
+    compileOptions {
+        sourceCompatibility = JavaVersion.VERSION_17
+        targetCompatibility = JavaVersion.VERSION_17
+    }
+}
+
+// For sharing the phone's screen; its native half is in src/main/jniLibs. Both
+// come from `npm run android:prepare`, like libnode.
+dependencies {
+    implementation files("libs/libwebrtc.jar")
+}
+
+def checkNodeFiles = tasks.register("checkNodeFiles") {
+    doLast {
+        def missing = []
+        if (!file("src/main/assets/nodejs-project/main.mjs").exists()) missing << "app/src/main/assets/nodejs-project"
+        if (!rootProject.file("libnode/include/node/node.h").exists()) missing << "libnode/include"
+        appAbis.each { abi ->
+            if (!rootProject.file("libnode/bin/${abi}/libnode.so").exists()) missing << "libnode/bin/${abi}/libnode.so"
+            if (!file("src/main/jniLibs/${abi}/libjingle_peerconnection_so.so").exists()) missing << "app/src/main/jniLibs/${abi}"
+        }
+        if (!file("libs/libwebrtc.jar").exists()) missing << "app/libs/libwebrtc.jar"
+        if (!missing.isEmpty()) {
+            throw new GradleException("缺少 " + missing.join(", ") + "。请先在 open-ts3-client 目录运行：npm run android:prepare")
+        }
+    }
+}
+tasks.named("preBuild").configure { dependsOn(checkNodeFiles) }

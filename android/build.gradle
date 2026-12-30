@@ -1,0 +1,4 @@
+// AGP 9.2.1 + Gradle 9.4.1 + NDK 28.2: the same toolchain React Native 0.89 ships with.
+plugins {
+    id "com.android.application" version "9.2.1" apply false
+}

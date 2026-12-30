@@ -1,0 +1,149 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1, minimum-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover" />
+  <meta name="color-scheme" content="dark" />
+  <title>TS3 语音</title>
+  <link rel="icon" href="data:," />
+  <link rel="stylesheet" href="styles.css" />
+</head>
+<body>
+  <!-- 壁纸：雪花图案当遮罩，颜色来自后面的渐变 -->
+  <div class="wall" aria-hidden="true"><i></i></div>
+  <div class="titlebar" aria-hidden="true">TS3 语音</div>
+
+  <div id="app" class="app" data-page="channels" data-online="false">
+    <!-- 电脑：左侧导航 -->
+    <nav id="rail" class="rail panel-glass" aria-label="页面">
+      <span class="server-mark" aria-hidden="true" data-ic="snowflake:fill" data-size="24"></span>
+      <hr />
+      <div id="railTabs" class="rail-tabs"></div>
+      <button id="railMe" class="rail-me" aria-label="我的资料"></button>
+    </nav>
+
+    <!-- 登录 -->
+    <section id="login" class="login" hidden>
+      <div class="login-box glass">
+        <span class="login-mark" data-ic="snowflake:fill" data-size="40"></span>
+        <h1>TS3 语音</h1>
+        <p id="loginStatus" class="quiet"></p>
+        <p id="connectError" class="dlg-error" role="alert" hidden></p>
+        <div id="savedBox">
+          <div id="profileList" class="card"></div>
+          <button type="button" id="newServer" class="soft-btn" data-ic="plus:bold" data-size="16">连接其他服务器</button>
+        </div>
+        <form id="connectForm" autocomplete="off" hidden>
+          <label class="field"><span>服务器地址</span><input name="address" type="text" class="text-input" placeholder="ts.example.com" autocapitalize="off" spellcheck="false" required /></label>
+          <label class="field"><span>昵称</span><input name="nickname" type="text" class="text-input" maxlength="30" required /></label>
+          <label class="field"><span>服务器密码</span><input name="serverPassword" type="password" class="text-input" placeholder="没有就留空" /></label>
+          <details>
+            <summary><span data-ic="caret-down:bold" data-size="14"></span>更多选项</summary>
+            <label class="field"><span>给它起个名字</span><input name="name" type="text" class="text-input" placeholder="只显示在你这里" /></label>
+            <label class="field"><span>默认频道</span><input name="defaultChannel" type="text" class="text-input" /></label>
+            <label class="field"><span>频道密码</span><input name="channelPassword" type="password" class="text-input" /></label>
+            <label class="field"><span>身份文件</span><input name="identityFile" type="text" class="text-input" placeholder="留空用默认的" /></label>
+            <div class="card">
+              <label class="line bare"><span class="line-text"><b>断线自动重连</b></span><input type="checkbox" class="switch" name="autoReconnect" checked /></label>
+              <label class="line bare"><span class="line-text"><b>连上就打开语音</b></span><input type="checkbox" class="switch" name="autoVoice" checked /></label>
+              <label class="line bare"><span class="line-text"><b>保存这个服务器</b></span><input type="checkbox" class="switch" name="save" checked /></label>
+            </div>
+          </details>
+          <button type="submit" class="pill primary wide" id="connectBtn">连接</button>
+          <button type="button" class="text-btn" id="formBack">返回已保存的服务器</button>
+        </form>
+      </div>
+    </section>
+
+    <!-- 频道列表 -->
+    <section id="listChannels" class="list-col panel-glass" aria-label="频道" hidden>
+      <header class="list-head">
+        <button id="serverMenu" class="server-pill"><span class="phone-only mark" data-ic="snowflake:fill" data-size="22"></span><span class="line-text"><b id="serverName"></b><small id="serverStatus"></small></span><span data-ic="caret-down:bold" data-size="14"></span></button>
+        <button class="round search-open" aria-label="搜索频道和人" title="搜索" data-ic="magnifying-glass"></button>
+        <button class="round primary new-channel" aria-label="创建频道" title="创建频道" data-ic="plus:bold" data-size="20"></button>
+      </header>
+      <label class="search"><span data-ic="magnifying-glass" data-size="19"></span><input type="search" placeholder="搜频道和人" autocomplete="off" aria-label="搜频道和人" /></label>
+      <div id="channelTree" class="scroll"></div>
+      <div id="selfBar" class="self-bar glass"></div>
+    </section>
+
+    <!-- 私聊列表 -->
+    <section id="listPrivate" class="list-col panel-glass" aria-label="私聊" hidden>
+      <header class="list-head">
+        <h1>私聊</h1>
+        <button class="round search-open" aria-label="搜索" title="搜索" data-ic="magnifying-glass"></button>
+        <button id="newPrivate" class="round" aria-label="发起私聊" title="发起私聊" data-ic="pencil-simple-line"></button>
+      </header>
+      <label class="search"><span data-ic="magnifying-glass" data-size="19"></span><input type="search" placeholder="搜人和聊天记录" autocomplete="off" aria-label="搜人和聊天记录" /></label>
+      <div id="privateList" class="scroll"></div>
+    </section>
+
+    <!-- 聊天 -->
+    <section id="chatView" class="chat-view" aria-label="聊天" hidden>
+      <p id="chatEmpty" class="empty big" hidden>选一个人开始私聊</p>
+      <header id="chatBar" class="chat-bar"></header>
+      <div id="findBar" class="chat-bar find-bar" role="search" hidden>
+        <input id="findInput" type="search" placeholder="搜索这里的聊天" autocomplete="off" aria-label="搜索这里的聊天" />
+      </div>
+      <div id="shareBar" class="share-bar" hidden></div>
+      <div id="stage" class="stage" hidden>
+        <video id="stageVideo" playsinline autoplay></video>
+        <div id="stageNote" class="stage-note"></div>
+        <div id="stageBar" class="stage-bar"></div>
+      </div>
+      <div id="chatWrap" class="messages-wrap">
+        <div id="chatPane" class="messages" role="log" aria-live="polite"></div>
+        <button id="toBottom" class="round glass to-bottom" aria-label="回到最新" title="回到最新" hidden></button>
+      </div>
+      <form id="composer" class="composer">
+        <div id="whisperBar" class="whisper-bar" hidden></div>
+        <div id="callBox" class="call-box glass" role="listbox" aria-label="叫谁" hidden></div>
+        <div class="write glass">
+          <div id="replyBar" class="reply-bar" hidden></div>
+          <div class="write-row">
+            <button type="button" id="attach" class="round flat" aria-label="发文件" title="发文件，会存进当前频道的文件里" data-ic="paperclip" data-size="23"></button>
+            <textarea id="chatInput" rows="1" maxlength="1000" autocomplete="off" aria-label="消息"></textarea>
+            <button type="button" id="emoji" class="round flat" aria-label="表情" title="表情" data-ic="smiley" data-size="24"></button>
+          </div>
+        </div>
+        <button type="button" id="hold" class="round primary send-btn hold"></button>
+        <button type="submit" id="send" class="round primary send-btn" aria-label="发送" title="发送" data-ic="paper-plane-right:fill" data-size="23"></button>
+        <div id="stickerBox" class="sticker-box glass" hidden></div>
+        <input id="fileInput" type="file" multiple hidden />
+      </form>
+    </section>
+
+    <!-- 点歌：外壳把点歌站放在 #musicSlot 的位置上（原生子视图，不是 iframe） -->
+    <section id="musicView" class="music-view" aria-label="点歌" hidden>
+      <header class="music-head">
+        <h1>点歌</h1>
+        <button id="musicReload" class="round" aria-label="重新加载" title="重新加载" data-ic="arrow-clockwise" data-size="20"></button>
+      </header>
+      <div id="musicSlot" class="music-slot">
+        <div>
+          <p id="musicMessage"></p>
+          <p id="musicDetail" class="quiet"></p>
+          <button id="musicRetry" class="pill primary" hidden>重新加载</button>
+          <a id="musicOpen" class="pill" target="_blank" rel="noopener" hidden>用浏览器打开</a>
+        </div>
+      </div>
+    </section>
+
+    <!-- 我和设置 -->
+    <section id="mePage" class="me-page scroll" aria-label="我" hidden></section>
+
+    <!-- 语音：宽窗口停靠在右边，其他时候从下面弹出 -->
+    <div id="scrim" class="scrim"></div>
+    <aside id="panel" class="panel panel-glass" aria-label="语音" hidden></aside>
+
+    <!-- 手机：语音条和底部标签 -->
+    <div class="bottom">
+      <div id="strip" class="strip" hidden></div>
+      <nav id="tabs" class="tabs glass" aria-label="页面"></nav>
+    </div>
+  </div>
+
+  <div id="toasts" class="toasts" popover="manual"></div>
+  <script type="module" src="app.js"></script>
+</body>
+</html>
