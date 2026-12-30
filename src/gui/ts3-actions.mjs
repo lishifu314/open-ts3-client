@@ -66,6 +66,7 @@ import {
 import { getChannelDescription, muteClients, unmuteClients } from "@honeybbq/teamspeak/client";
 import { dropAvatar, listFolder, makeFolder, moveFile, removeFile, usesS3 } from "./file-store.mjs";
 import { explainShare } from "./screen-share.mjs";
+import { describe, fileName, readSound, removeServerSound, renameServerSound, serverSounds, shareSound } from "./sounds.mjs";
 import { placeSticker, shareSticker, sharedStickers, unshareSticker } from "./stickers.mjs";
 import { emptyIfNone } from "./ts3-errors.mjs";
 
@@ -710,9 +711,43 @@ export const ACTIONS = {
     return {};
   },
 
+  /* ---- sound board ---- */
+
+  async sounds(c) { return { mine: c.sounds.list() }; },
+  "server-sounds": async (c) => ({ sounds: await serverSounds(c) }),
+  async "sound-play"(c, p) {
+    c._connected();
+    await c.player.play(c, String(p.from), String(p.file), c.settings.soundGain / 100);
+    return {};
+  },
+  async "sound-stop"(c) { c.voice?.stopClip(); return {}; },
+  async "sound-rename"(c, p) {
+    const old = describe(String(p.file));
+    if (!old) throw new Error("没有这个音效");
+    const to = fileName({ ...old, sign: p.sign ?? old.sign, name: p.name ?? old.name });
+    if (to !== old.file) { if (p.from === "server") await renameServerSound(c, old.file, to); else c.sounds.rename(old.file, to); }
+    return { file: to };
+  },
+  async "sound-remove"(c, p) {
+    if (p.from === "server") await removeServerSound(c, String(p.file)); else c.sounds.remove(String(p.file));
+    return {};
+  },
+  "sound-share": (c, p) => shareSound(c, String(p.file), c.sounds.read(String(p.file))),
+  async "sound-keep"(c, p) { return c.sounds.add(String(p.file), await readSound(c, "server", String(p.file))); },
+
+  /* ---- what the music bot plays ---- */
+
+  async "song-order"(c, p) {
+    await c.songSite.order(String(p.bot), String(p.what), p.value);
+    return {};
+  },
+  async "song-lyrics"(c, p) { return { lines: await c.songSite.lyrics(String(p.key)) }; },
+
   /* ---- new versions ---- */
 
   "update-check": async (c) => ({ found: await c.updates.check() }),
+  "update-download": (c) => { c.updates.download(); },
+  "update-cancel": (c) => { c.updates.cancel(); },
 
   /* ---- screen share, TeamSpeak 6 ---- */
 

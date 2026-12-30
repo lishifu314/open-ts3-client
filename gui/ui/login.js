@@ -1,6 +1,6 @@
 // The page before a connection: saved servers and the connect form.
-import { S, api, avatar, changed, h, iconButton, render } from "./core.js";
-import { ask, attempt, openMenu } from "./overlay.js";
+import { S, api, avatar, changed, h, iconButton, render, setVoice } from "./core.js";
+import { ask, attempt, fail, openMenu } from "./overlay.js";
 
 const $ = (id) => document.getElementById(id);
 let busy = false;
@@ -32,16 +32,19 @@ async function connect(payload) {
 
 export function renderLogin() {
   const profiles = S.state.profiles;
-  const connecting = S.state.phase === "connecting" || busy;
+  const resuming = S.state.resuming && S.state.phase === "disconnected"; // it tries again by itself
+  const connecting = S.state.phase === "connecting" || busy || resuming;
   const form = S.local.formOpen || !profiles.length;
   $("connectForm").hidden = !form;
   $("savedBox").hidden = form;
   $("formBack").hidden = !profiles.length;
-  $("login").toggleAttribute("data-busy", connecting);
-  $("loginStatus").textContent = connecting ? `正在连接 ${S.state.address || "服务器"}…` : form ? "填好服务器地址和昵称" : "点一个服务器就能进去";
+  $("login").toggleAttribute("data-busy", connecting && !resuming);
+  $("loginStatus").textContent = resuming ? "连不上，过一会儿自动再试" : connecting ? `正在连接 ${S.state.address || "服务器"}…` : form ? "填好服务器地址和昵称" : "点一个服务器就能进去";
   const message = note || (S.state.phase === "disconnected" && !busy ? S.state.error : "") || "";
   $("connectError").textContent = message;
   $("connectError").hidden = !message;
+  $("connectStop").hidden = !connecting;
+  $("autoConnect").checked = S.state.settings.autoConnect;
   $("connectBtn").disabled = connecting;
   $("connectBtn").textContent = connecting ? "连接中…" : "连接";
   if (!changed("profiles", profiles)) return;
@@ -71,6 +74,8 @@ export function wireLogin() {
     render();
     f.elements.address.focus();
   });
+  $("autoConnect").addEventListener("change", (e) => setVoice({ autoConnect: e.target.checked }).catch(fail));
+  $("connectStop").addEventListener("click", () => api("/api/disconnect", {}).catch(fail));
   $("formBack").addEventListener("click", () => { S.local.formOpen = false; note = ""; render(); });
   f.addEventListener("submit", (e) => {
     e.preventDefault();

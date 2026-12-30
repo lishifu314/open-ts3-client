@@ -57,7 +57,8 @@ public class MainActivity extends Activity implements NodeRuntime.Listener {
     private String guiUrl;
     private PermissionRequest pendingWebPermission;
     private FilePicker filePicker;
-    private Notices notices;
+    private PhoneSettings phoneSettings;
+    private String toOpen; // a conversation, from a notification, once the page is there
     private FullScreen fullScreen;
     private ScreenShare screenShare;
 
@@ -74,10 +75,11 @@ public class MainActivity extends Activity implements NodeRuntime.Listener {
         root.addView(webView, new FrameLayout.LayoutParams(-1, -1));
         musicPanel = new MusicPanel(this, root, webView);
         filePicker = new FilePicker(this, REQ_FILE);
-        notices = new Notices(this);
+        phoneSettings = new PhoneSettings(this, REQ_PERMISSIONS);
         fullScreen = new FullScreen(this);
         screenShare = new ScreenShare(this, webView, REQ_SHARE);
-        new PageBridge(this, webView, musicPanel, notices, screenShare);
+        new PageBridge(this, webView, musicPanel, screenShare, phoneSettings);
+        toOpen = getIntent().getStringExtra(Notices.EXTRA_UID);
         statusPanel = buildStatusPanel();
         root.addView(statusPanel, new FrameLayout.LayoutParams(-1, -1));
         setContentView(root);
@@ -193,6 +195,7 @@ public class MainActivity extends Activity implements NodeRuntime.Listener {
             public void onPageFinished(WebView v, String url) {
                 v.setVisibility(View.VISIBLE);
                 statusPanel.setVisibility(View.GONE);
+                openTalk();
             }
         });
 
@@ -343,16 +346,21 @@ public class MainActivity extends Activity implements NodeRuntime.Listener {
     @Override
     protected void onNewIntent(Intent intent) {
         super.onNewIntent(intent);
-        String uid = intent.getStringExtra(Notices.EXTRA_UID);
-        if (uid == null || uid.isEmpty() || webView == null) return;
-        webView.evaluateJavascript("window.__ots3Open&&window.__ots3Open(" + JSONObject.quote(uid) + ")", null);
+        toOpen = intent.getStringExtra(Notices.EXTRA_UID);
+        openTalk();
+    }
+
+    private void openTalk() {
+        if (toOpen == null || toOpen.isEmpty() || webView == null || webView.getVisibility() != View.VISIBLE) return;
+        webView.evaluateJavascript("window.__ots3Open&&window.__ots3Open(" + JSONObject.quote(toOpen) + ")", null);
+        toOpen = null;
     }
 
     @Override
     protected void onResume() {
         super.onResume();
         VoiceService.setInFront(true);
-        notices.clear();
+        if (webView != null) webView.evaluateJavascript("window.__ots3Phone&&window.__ots3Phone()", null); // perhaps back from Android's settings
         musicPanel.onActivityResume();
     }
 

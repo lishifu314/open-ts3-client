@@ -1,10 +1,13 @@
 // The "我" page and the settings behind it.
-import { S, act, api, avatar, can, changed, clientById, clockSeconds, copyText, h, ic, iconButton, online, selfId, setVoice, tile } from "./core.js";
+import { S, act, api, avatar, can, changed, clientById, clockSeconds, copyText, h, ic, iconButton, isPhone, online, selfId, setVoice, tile } from "./core.js";
 import { ask, attempt, card, closeAll, fail, group, hint, line, openDialog, segmented, slider, toast, toggle } from "./overlay.js";
 import { openAvatar } from "./avatar.js";
 import { openBans, openKeyList, openKeyUse, openPermissions } from "./perms.js";
-import { MODES, fromDb, keyName, toDb } from "./voice.js";
+import { MODES, fromDb, toDb } from "./voice.js";
+import { keyName } from "./keys.js";
 import { play } from "./alerts.js";
+import { phoneRows, remindPhone } from "./phone.js";
+import { stripSettings } from "./strips.js";
 import { colorPicker } from "./color.js";
 import { checkNetwork } from "./ice.js";
 import { QUALITY, canShare, onShareHelp } from "./share.js";
@@ -27,7 +30,7 @@ export function renderMe() {
   const s = S.state.settings;
   const groups = (S.state.groups?.server ?? []).filter((g) => me?.serverGroups.includes(g.id));
   const last = S.state.profiles.find((p) => p.id === S.state.lastProfileId);
-  if (!changed("me", [me, S.state.self?.away, S.state.self?.nickname, v.inputMuted, v.outputMuted, v.active, s.musicUrl, s.uiScale, s.sounds, s.shareQuality, s.overlay, S.state.update?.version ?? "", groups, online(), S.state.permissions, last?.nickname, S.state.server?.name])) return;
+  if (!changed("me", [me, S.state.self?.away, S.state.self?.nickname, v.inputMuted, v.outputMuted, v.active, s.musicUrl, s.uiScale, s.sounds, s.shareQuality, s.overlay, s.autoConnect, S.state.update?.version ?? "", groups, online(), S.state.permissions, last?.nickname, S.state.server?.name])) return;
   const name = me?.nickname ?? S.state.self?.nickname ?? last?.nickname ?? "还没连接";
   const away = S.state.self?.away;
   const status = (icon, text, on, onclick) => h("button", { class: "status glass", "aria-pressed": String(on), onclick }, ic(`${icon}${on ? ":fill" : ""}`, 24), text);
@@ -56,9 +59,10 @@ export function renderMe() {
       entry("music-notes", "violet", "点歌站", openMusicSite, s.musicUrl ? new URL(s.musicUrl).host : "不显示"),
       entry("chats", "green", "聊天记录", openHistory),
       entry("identification-card", "indigo", "身份备份", openIdentity),
-      entry("wrench", "slate", "诊断和日志", openDiagnostics)),
-    online() ? card(h("button", { class: "line danger center", onclick: disconnect }, h("b", {}, `断开 ${S.state.server.name}`))) : null,
-    h("button", { class: "text-btn version", onclick: openAbout }, `版本 ${S.state.app.version}`)));
+      entry("wrench", "slate", "诊断和日志", openDiagnostics),
+      entry("info", "ice", "关于和更新", openAbout, S.state.update ? "有新版本" : S.state.app.version)),
+    card(line({ text: "打开就进上次的频道", sub: "不用再选服务器和频道", right: toggle(s.autoConnect, "打开就进上次的频道", (autoConnect) => save({ autoConnect })) })),
+    online() ? card(h("button", { class: "line danger center", onclick: disconnect }, h("b", {}, `断开 ${S.state.server.name}`))) : null));
 }
 
 async function rename() {
@@ -233,6 +237,7 @@ function openLook() {
     title: "外观", width: 460, sheet: true, cls: "see-through",
     body: [
       size ? card(size) : null,
+      ...(isPhone() ? stripSettings() : []),
       group("雪花", card(line({ text: "显示雪花", right: on }), amount, line({ text: "飘雪", sub: android() ? "会多费一点电" : "", right: falling }))),
       group("雪花颜色", colors.snowColor),
       group("背景颜色", colors.backColor, hint("再亮的颜色也会压暗，字才看得清。")),
@@ -247,20 +252,27 @@ function openLook() {
   });
 }
 
-function openAlerts() {
+export function openAlerts() {
   const s = S.state.settings;
   const volume = tuned({ text: "提示音大小", min: 5, max: 100, step: 5, value: s.soundVolume || 40, onchange: (v) => { save({ soundVolume: v }); play("message", v); } });
   volume.hidden = !s.sounds;
   const samples = h("div", { class: "samples" }, [["join", "有人进来"], ["leave", "有人离开"], ["message", "私聊"], ["call", "有人叫你"], ["poke", "戳一下"], ["mute", "闭麦"], ["unmute", "开麦"], ["lost", "断线"]].map(([name, text]) => h("button", { class: "chip-btn", onclick: () => play(name) }, text)));
   samples.hidden = !s.sounds;
+  const all = s.channelNotices ? s.channelNotices === "all" : android();
+  const room = group("频道里的消息", segmented([{ value: "all", text: "都提醒" }, { value: "mine", text: "只提醒叫我的" }], all ? "all" : "mine", (channelNotices) => save({ channelNotices }), "频道里的消息"), hint("点歌机器人的回复不提醒。"));
+  room.hidden = !s.notify;
+  const dialog = { closed: false };
   openDialog({
     title: "提示音和通知", width: 460, sheet: true,
     body: [
       card(line({ text: "提示音", sub: "有人进出频道、私聊、叫你、戳一下、闭麦、断线", right: toggle(s.sounds, "提示音", (on) => { save({ sounds: on }); volume.hidden = !on; samples.hidden = !on; }) }), volume),
       samples,
-      card(line({ text: "弹出通知", sub: `${android() ? "应用在后台时" : "窗口不在前面时"}，私聊、戳一下和有人叫你会弹通知`, right: toggle(s.notify, "弹出通知", (on) => save({ notify: on })) }),
-        line({ text: "聊天里直接显示图片", sub: "关掉就只显示文件名", right: toggle(s.showPictures, "聊天里直接显示图片", (on) => save({ showPictures: on })) })),
+      card(line({ text: "消息横幅", sub: android() ? "消息从上面弹出来，在后台时也弹" : "消息从上面弹出来，窗口不在前面时弹通知", right: toggle(s.notify, "消息横幅", (on) => { save({ notify: on }); room.hidden = !on; }) })),
+      room,
+      phoneRows(() => dialog.closed),
+      card(line({ text: "聊天里直接显示图片", sub: "关掉就只显示文件名", right: toggle(s.showPictures, "聊天里直接显示图片", (on) => save({ showPictures: on })) })),
     ],
+    onClose: () => { dialog.closed = true; },
   });
 }
 
@@ -327,6 +339,8 @@ function openWindows() {
       group("游戏悬浮窗", segmented([{ value: "off", text: "关" }, { value: "talking", text: "谁在说话" }, { value: "all", text: "频道里所有人" }], s.overlay, (overlay) => { corner.hidden = overlay === "off"; save({ overlay }); }, "游戏悬浮窗"),
         hint("一直在最上面，鼠标点得过去。游戏要用无边框或窗口模式，独占全屏时看不到。")),
       corner,
+      group("桌面歌词", segmented([{ value: "off", text: "关" }, { value: "top", text: "屏幕上方" }, { value: "bottom", text: "屏幕下方" }], s.lyrics, (lyrics) => save({ lyrics }), "桌面歌词"),
+        hint("点歌机器人在你的频道里放歌时才出现，一样是鼠标点得过去。")),
       card(line({ text: "关掉窗口后继续运行", sub: "收到右下角的托盘里，语音不断", right: toggle(s.closeToTray, "关掉窗口后继续运行", (closeToTray) => save({ closeToTray })) })),
     ],
   });
@@ -334,7 +348,8 @@ function openWindows() {
 
 function openMusicSite() {
   const url = h("input", { class: "text-input", type: "url", value: S.state.settings.musicUrl, placeholder: "https://", "aria-label": "点歌站网址" });
-  openDialog({ title: "点歌站", width: 460, sheet: true, body: [url, hint("留空就不显示“点歌”。")], ok: { text: "保存", run: () => api("/api/music-url", { url: url.value.trim() }) } });
+  const bar = card(line({ text: "频道里显示正在放的歌", sub: "封面、歌名和歌词，也能暂停和切歌", right: toggle(S.state.settings.songBar, "频道里显示正在放的歌", (songBar) => save({ songBar })) }));
+  openDialog({ title: "点歌站", width: 460, sheet: true, body: [url, hint("留空就不显示“点歌”。"), bar], ok: { text: "保存", run: () => api("/api/music-url", { url: url.value.trim() }) } });
 }
 
 function openHistory() {
@@ -417,3 +432,6 @@ export function openDiagnostics() {
     }),
   });
 }
+
+/** After connecting: whether the phone will let messages through. */
+export const checkPhone = () => remindPhone(openAlerts);

@@ -5,6 +5,7 @@ import android.app.Notification;
 import android.app.NotificationChannel;
 import android.app.NotificationManager;
 import android.app.PendingIntent;
+import android.app.RemoteInput;
 import android.app.Service;
 import android.content.Context;
 import android.content.Intent;
@@ -12,7 +13,10 @@ import android.content.pm.PackageManager;
 import android.content.pm.ServiceInfo;
 import android.net.wifi.WifiManager;
 import android.os.Build;
+import android.os.Bundle;
+import android.os.Handler;
 import android.os.IBinder;
+import android.os.Looper;
 import android.os.PowerManager;
 import android.os.Process;
 import android.util.Log;
@@ -20,10 +24,12 @@ import android.util.Log;
 /**
  * Foreground service that keeps the process (Node backend + WebView audio) alive
  * with the screen off or the app in the background, and offers a "退出" action.
+ * It also shows what arrives meanwhile: Notices.java.
  */
 public class VoiceService extends Service {
     private static final String TAG = "OTS3";
     private static final String CHANNEL = "voice";
+    static final String ACTION_REPLY = "com.opents3.client.REPLY";
     private static final String ACTION_QUIT = "com.opents3.client.QUIT";
     private static final String ACTION_STOP_SHARING = "com.opents3.client.STOP_SHARING";
     private static final int NOTIFICATION_ID = 1;
@@ -37,6 +43,8 @@ public class VoiceService extends Service {
 
     private PowerManager.WakeLock wakeLock;
     private WifiManager.WifiLock[] wifiLocks;
+    private Notices notices;
+    private NoticeFeed feed;
 
     static void start(Context context) {
         Intent intent = new Intent(context, VoiceService.class);
@@ -68,6 +76,7 @@ public class VoiceService extends Service {
 
     static void setInFront(boolean visible) {
         inFront = visible;
+        if (visible && running != null) running.notices.clear();
         if (!visible || !outdated || running == null) return;
         outdated = false;
         running.startInForeground();
@@ -77,6 +86,22 @@ public class VoiceService extends Service {
     public void onCreate() {
         super.onCreate();
         running = this;
+        notices = new Notices(this);
+        feed = new NoticeFeed(notice -> { if (!inFront) notices.show(notice); }); // else the page shows it
+        feed.start();
+    }
+
+    /** What was typed into a banner. */
+    private void reply(Intent intent) {
+        Bundle typed = RemoteInput.getResultsFromIntent(intent);
+        CharSequence text = typed == null ? null : typed.getCharSequence(Notices.REPLY_TEXT);
+        String uid = intent.getStringExtra(Notices.EXTRA_UID);
+        if (uid == null || text == null || text.toString().trim().isEmpty()) return;
+        String message = text.toString().trim();
+        new Thread(() -> {
+            boolean sent = NoticeFeed.send(uid, message);
+            new Handler(Looper.getMainLooper()).post(() -> notices.answered(uid, message, sent));
+        }, "ots3-reply").start();
     }
 
     @Override
@@ -89,12 +114,19 @@ public class VoiceService extends Service {
             ScreenShare.stopCurrent();
             return START_NOT_STICKY;
         }
+        if (intent != null && ACTION_REPLY.equals(intent.getAction())) {
+            reply(intent);
+            return START_STICKY;
+        }
+        // Android ended the app for its memory and brings the service back: the
+        // backend then connects to the last server by itself.
+        if (intent == null) NodeRuntime.start(this, null);
         startInForeground();
         acquireLocks();
         Runnable then = whenShown;
         whenShown = null;
         if (then != null) then.run();
-        return START_NOT_STICKY;
+        return START_STICKY;
     }
 
     private Notification notification() {
@@ -190,6 +222,7 @@ public class VoiceService extends Service {
     @Override
     public void onDestroy() {
         if (running == this) running = null;
+        if (feed != null) feed.end();
         releaseLocks();
         super.onDestroy();
     }

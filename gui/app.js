@@ -10,11 +10,14 @@ import { openChannelEditor, renderChannels } from "./ui/channels.js";
 import { openFiles } from "./ui/files.js";
 import { renderLogin, syncLoginSwitches, wireLogin } from "./ui/login.js";
 import { openPermissions } from "./ui/perms.js";
-import { devices, disconnect, onRefreshDevices, openDiagnostics, renderLive, renderMe } from "./ui/settings.js";
+import { checkPhone, devices, disconnect, onRefreshDevices, openDiagnostics, renderLive, renderMe } from "./ui/settings.js";
 import { openPanel, openPrivate, setPage, showChat } from "./ui/shell.js";
 import { onSignal, forgetShares, renderShareBar, renderStage, resetShares, wireStage } from "./ui/share.js";
-import { renderAlerts } from "./ui/alerts.js";
-import { wireSwipes } from "./ui/swipe.js";
+import { onAlert, renderAlerts } from "./ui/alerts.js";
+import { renderSongs, wireSongs } from "./ui/songs.js";
+import { renderSounds } from "./ui/sounds.js";
+import { stripHere, wireStrip } from "./ui/strips.js";
+import { renderPages, wireSwipes } from "./ui/swipe.js";
 import { applyTheme } from "./ui/theme.js";
 import { renderUpdate } from "./ui/update.js";
 import { renderPanel, renderSpeaking, renderStrip, wireKeys } from "./ui/voice.js";
@@ -23,7 +26,7 @@ const $ = (id) => document.getElementById(id);
 
 const browserAudio = new BrowserAudio({
   onDevices: (found) => { Object.assign(devices, found); if (S.state) render(); },
-  onState: (st) => { if (st.error && S.state?.settings.audioBackend !== "ffmpeg") toast(st.error, { tone: "bad" }); },
+  onState: (st) => { if (st.error && st.capture !== "error" && S.state?.settings.audioBackend !== "ffmpeg") toast(st.error, { tone: "bad" }); },
 });
 onRefreshDevices(() => browserAudio.refreshDevices());
 
@@ -88,7 +91,9 @@ function renderMusic() {
   $("musicMessage").textContent = !music.available ? "点歌站要在应用里才能直接显示" : failed ? "点歌站打不开" : phase === "ready" ? "" : "正在打开点歌站…";
   $("musicDetail").textContent = failed ? detail : "";
   // The site is a native view above this page: hide it under anything that opens.
-  music.set({ visible: S.local.page === "music" && !S.local.sliding && !overlayOpen() && !(S.local.panelOpen && !panelDocked()), url });
+  // While a finger moves the pages it moves along: follow() below.
+  const there = S.local.page === "music" || (S.local.sliding && isPhone() && Math.abs($("musicView").getBoundingClientRect().x) < innerWidth - 1);
+  music.set({ visible: there && !overlayOpen() && !(S.local.panelOpen && !panelDocked()), url });
 }
 
 /* ---------------- pokes, whispers, kicks ---------------- */
@@ -123,6 +128,7 @@ function renderAll() {
     S.local.expanded.clear();
     if (!on && S.local.page === "private") S.local.page = "channels";
     if (!on) { syncLoginSwitches(); forgetShares(); }
+    else setTimeout(checkPhone, 6000);
   }
   if (S.local.page === "music" && !s.settings.musicUrl) S.local.page = "channels";
   const { page } = S.local;
@@ -145,15 +151,19 @@ function renderAll() {
   document.title = unread ? `(${unread}) TS3 语音` : "TS3 语音";
 
   const show = (id, visible) => { $(id).hidden = !visible; };
-  const seen = (name) => page === name || S.local.sliding === name; // two at once while a finger moves them
+  // On a phone all pages lie side by side, and a finger may move to the next one at any time.
+  const phone = isPhone();
+  const seen = (name) => page === name || (phone && (name === "private" ? on : name !== "music" || Boolean(s.settings.musicUrl)));
+  if (S.local.chatOpen) S.local.chatThere = true;
+  else if (!on || !phone) S.local.chatThere = false;
   show("login", !on && seen("channels"));
   show("listChannels", on && seen("channels"));
   show("listPrivate", on && seen("private"));
-  show("chatView", on && (page === "channels" || page === "private"));
+  show("chatView", on && (phone ? S.local.chatThere : page === "channels" || page === "private"));
   show("musicView", seen("music"));
   show("mePage", seen("me"));
   show("panel", on);
-  show("strip", on);
+  show("strip", on && stripHere("voiceStrip"));
   show("rail", true);
 
   if (!on && seen("channels")) renderLogin();
@@ -162,6 +172,8 @@ function renderAll() {
     if (seen("channels")) renderChannels();
     if (seen("private")) renderPrivateList();
     if (page === "channels" || page === "private") renderChat();
+    renderSongs();
+    renderSounds();
     renderShareBar();
     renderStage();
     renderPanel();
@@ -174,6 +186,7 @@ function renderAll() {
   renderNotices();
   renderAlerts();
   renderUpdate();
+  renderPages();
   if (changed("voiceError", s.voice.error || "") && s.voice.error) toast(s.voice.error, { icon: "microphone-slash:fill", tone: "bad", stay: 8000 });
 }
 
@@ -231,14 +244,19 @@ function wire() {
   wireChat();
   wireKeys();
   wireStage();
-  wireSwipes();
+  wireSwipes({ moved: () => { if (S.state?.settings.musicUrl) renderMusic(); } });
+  wireSongs();
+  wireStrip($("strip"), "voiceStrip");
+  wireStrip($("songStrip"), "songStrip");
+  // The lists end above whatever stands at the bottom.
+  new ResizeObserver(([e]) => $("app").style.setProperty("--bottom", `${Math.round(e.borderBoxSize[0].blockSize)}px`)).observe(document.querySelector(".bottom"), { box: "border-box" });
   onRender(renderAll);
 }
 
 /** Later events leave out the large parts that did not change: keep ours. */
 function take(patch) {
   S.state = { ...S.state, ...patch };
-  render();
+  if (!S.local.sliding) render(); // else once the page lies still: ui/swipe.js
 }
 
 function connectEvents() {
@@ -248,6 +266,7 @@ function connectEvents() {
     try { patch = JSON.parse(e.data); } catch { return; }
     take(patch);
   });
+  events.addEventListener("alert", (e) => { try { onAlert(JSON.parse(e.data)); } catch { /* not for this page */ } });
   events.addEventListener("signal", (e) => { try { onSignal(JSON.parse(e.data)); } catch { /* not for this page */ } });
 }
 

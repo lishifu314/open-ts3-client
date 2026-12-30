@@ -1,6 +1,6 @@
 // Files of one channel: browse, upload, download, folders.
 import { S, act, bytes, channelById, dayLabel, h, ic, iconButton } from "./core.js";
-import { ask, attempt, fail, openDialog, openMenu } from "./overlay.js";
+import { ask, attempt, fail, openDialog, openMenu, raiseToasts } from "./overlay.js";
 import { fileHref, fileLook } from "./bbcode.js";
 
 const auth = (channelID) => ({ channelID, password: S.local.passwords.get(channelID) });
@@ -14,7 +14,7 @@ export async function uploadTo(channelID, folder, file) {
     const note = document.createElement("div");
     note.className = "toast glass";
     note.append(ic("upload-simple", 20), h("span", {}, `正在上传 ${name}`), h("progress", { max: 1, value: 0 }));
-    document.getElementById("toasts").append(note);
+    raiseToasts().append(note);
     const xhr = new XMLHttpRequest(); // fetch() does not report upload progress
     xhr.open("POST", url(overwrite));
     xhr.upload.onprogress = (e) => { note.querySelector("progress").value = e.loaded / e.total; };

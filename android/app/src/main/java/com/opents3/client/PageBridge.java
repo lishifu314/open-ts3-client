@@ -15,15 +15,15 @@ final class PageBridge {
     private final Activity activity;
     private final WebView gui;
     private final MusicPanel music;
-    private final Notices notices;
+    private final PhoneSettings phone;
     private final ScreenShare share;
     private final Handler main = new Handler(Looper.getMainLooper());
 
-    PageBridge(Activity activity, WebView gui, MusicPanel music, Notices notices, ScreenShare share) {
+    PageBridge(Activity activity, WebView gui, MusicPanel music, ScreenShare share, PhoneSettings phone) {
         this.activity = activity;
         this.gui = gui;
         this.music = music;
-        this.notices = notices;
+        this.phone = phone;
         this.share = share;
         gui.addJavascriptInterface(this, "OTS3Shell");
     }
@@ -60,10 +60,23 @@ final class PageBridge {
         share.call(json);
     }
 
-    /* ---- gui/ui/alerts.js ---- */
+    /* ---- gui/ui/phone.js ---- */
 
+    /** What Android allows us, as JSON: PhoneSettings.state(). */
     @JavascriptInterface
-    public void showNotice(String title, String text, String uid) {
-        main.post(() -> notices.show(title, text, uid));
+    public String phoneState() {
+        return phone.state();
+    }
+
+    /** Opens Android's page, or asks, for one of these: "notices", "battery", "autostart", "app". */
+    @JavascriptInterface
+    public void openPhone(String what) {
+        main.post(() -> phone.open(what));
+    }
+
+    /** Hands the downloaded new version to Android, which asks before it installs. */
+    @JavascriptInterface
+    public void installUpdate(String name) {
+        main.post(() -> phone.install(name));
     }
 }

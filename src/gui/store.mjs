@@ -53,6 +53,7 @@ export const DEFAULT_APP_SETTINGS = Object.freeze({
   volume: DEFAULT_VOLUME,
   autoVoice: true,
   autoReconnect: true,
+  autoConnect: true, // open the program: back to the last server and channel
   audioBackend: DEFAULT_AUDIO_BACKEND,
   browserProcessing: DEFAULT_BROWSER_PROCESSING,
   captureProcessing: DEFAULT_CAPTURE_PROCESSING,
@@ -73,10 +74,17 @@ export const DEFAULT_APP_SETTINGS = Object.freeze({
   sounds: true,
   soundVolume: 40,
   notify: true,
+  channelNotices: "", // what others write in the channel: "all" | "mine", only what is for us | "" as fits the device
   showPictures: true,
   overlay: "off",
   overlayCorner: "tl",
   closeToTray: false,
+  soundGain: 80, // percent, how loud the sounds of the board go out
+  soundKeys: {}, // "mine/sound-….opus" -> "Ctrl+1": keys that also work in games
+  songBar: true, // what the music bot plays, in the channel
+  songStrip: "all", // phones: where its bar is, "all" | "channels" | "off"
+  voiceStrip: "all", // and where that of our voice is: "all" | "channels"
+  lyrics: "off", // the window with the lyrics over everything: "off" | "top" | "bottom"
   updates: true, // look for a new version now and then
   shareQuality: "clear",
   stunServers: DEFAULT_STUN_SERVERS,
@@ -88,6 +96,7 @@ export const DEFAULT_APP_SETTINGS = Object.freeze({
 /** Small window over games: nobody, whoever talks, or the whole channel. */
 export const OVERLAY_MODES = Object.freeze(["off", "talking", "all"]);
 export const OVERLAY_CORNERS = Object.freeze(["tl", "tr", "bl", "br"]);
+export const STRIP_PLACES = Object.freeze(["all", "channels", "off"]);
 export const SHARE_QUALITIES = Object.freeze(["smooth", "clear", "game"]);
 
 const isColor = (v) => typeof v === "string" && /^#[0-9a-f]{6}$/i.test(v);
@@ -199,6 +208,7 @@ export function normalizeAppSettings(input = {}) {
     inputDevice: cleanString(raw.inputDevice, 300),
     inputFormat: cleanString(raw.inputFormat, 40),
     autoVoice: typeof raw.autoVoice === "boolean" ? raw.autoVoice : defaults.autoVoice,
+    autoConnect: bool(raw.autoConnect, defaults.autoConnect),
     autoReconnect: typeof raw.autoReconnect === "boolean" ? raw.autoReconnect : defaults.autoReconnect,
     audioBackend: AUDIO_BACKENDS.includes(raw.audioBackend) ? raw.audioBackend : defaults.audioBackend,
     browserProcessing: normalizeBrowserProcessing(raw.browserProcessing),
@@ -219,10 +229,18 @@ export function normalizeAppSettings(input = {}) {
     sounds: bool(raw.sounds, defaults.sounds),
     soundVolume: within(raw.soundVolume, 0, 100, defaults.soundVolume),
     notify: bool(raw.notify, defaults.notify),
+    channelNotices: ["all", "mine"].includes(raw.channelNotices) ? raw.channelNotices : defaults.channelNotices,
     showPictures: bool(raw.showPictures, defaults.showPictures),
     overlay: OVERLAY_MODES.includes(raw.overlay) ? raw.overlay : defaults.overlay,
     overlayCorner: OVERLAY_CORNERS.includes(raw.overlayCorner) ? raw.overlayCorner : defaults.overlayCorner,
     closeToTray: bool(raw.closeToTray, defaults.closeToTray),
+    soundGain: within(raw.soundGain, 0, 100, defaults.soundGain),
+    soundKeys: Object.fromEntries(Object.entries(raw.soundKeys && typeof raw.soundKeys === "object" && !Array.isArray(raw.soundKeys) ? raw.soundKeys : {})
+      .filter(([id, key]) => /^(built-in|mine|server)\/[^/\\]{1,200}$/.test(id) && typeof key === "string" && key).slice(0, 60).map(([id, key]) => [id, key.slice(0, 60)])),
+    songBar: bool(raw.songBar, defaults.songBar),
+    songStrip: STRIP_PLACES.includes(raw.songStrip) ? raw.songStrip : defaults.songStrip,
+    voiceStrip: raw.voiceStrip !== "off" && STRIP_PLACES.includes(raw.voiceStrip) ? raw.voiceStrip : defaults.voiceStrip,
+    lyrics: ["off", "top", "bottom"].includes(raw.lyrics) ? raw.lyrics : defaults.lyrics,
     updates: bool(raw.updates, defaults.updates),
     shareQuality: SHARE_QUALITIES.includes(raw.shareQuality) ? raw.shareQuality : defaults.shareQuality,
     stunServers: normalizeStunServers(raw.stunServers),
@@ -268,6 +286,17 @@ export function normalizeAppSettings(input = {}) {
   return normalized;
 }
 
+const EMPTY = () => ({ version: 1, profiles: [], settings: { ...DEFAULT_APP_SETTINGS }, lastProfileId: null, last: normalizeLast(null), contacts: {}, channelIcons: {} });
+
+/** Where we were and how, to be there again after the next start. */
+function normalizeLast(raw) {
+  const id = Number(raw?.channelID);
+  return {
+    profileID: cleanString(raw?.profileID, 80), channelID: Number.isInteger(id) && id > 0 ? id : 0, channel: cleanString(raw?.channel, 100), password: cleanString(raw?.password, 200),
+    voice: typeof raw?.voice === "boolean" ? raw.voice : null, muted: raw?.muted === true, deaf: raw?.deaf === true,
+  };
+}
+
 /**
  * Small synchronous JSON store for saved servers and audio settings. Writes are
  * atomic (temp file + rename) so a crash cannot leave a half-written config.
@@ -275,7 +304,7 @@ export function normalizeAppSettings(input = {}) {
 export class AppStore {
   constructor(file = defaultConfigFile()) {
     this.file = file;
-    this.data = { version: 1, profiles: [], settings: { ...DEFAULT_APP_SETTINGS }, lastProfileId: null, contacts: {}, channelIcons: {} };
+    this.data = EMPTY();
   }
 
   load() {
@@ -295,6 +324,7 @@ export class AppStore {
         profiles,
         settings: normalizeAppSettings(parsed?.settings),
         lastProfileId: typeof parsed?.lastProfileId === "string" ? parsed.lastProfileId : null,
+        last: normalizeLast(parsed?.last),
         contacts: normalizeContacts(parsed?.contacts),
         channelIcons: normalizeChannelIcons(parsed?.channelIcons),
       };
@@ -306,7 +336,7 @@ export class AppStore {
           fs.copyFileSync(this.file, `${this.file}.corrupt-${Date.now()}`);
         } catch { /* nothing else to preserve */ }
       }
-      this.data = { version: 1, profiles: [], settings: { ...DEFAULT_APP_SETTINGS }, lastProfileId: null, contacts: {}, channelIcons: {} };
+      this.data = EMPTY();
     }
     return this.data;
   }
@@ -317,6 +347,14 @@ export class AppStore {
     fs.writeFileSync(temp, `${JSON.stringify(this.data, null, 2)}\n`, { mode: 0o600 });
     fs.renameSync(temp, this.file);
     try { fs.chmodSync(this.file, 0o600); } catch { /* Windows does not map POSIX modes */ }
+  }
+
+  /** Part of `last`; writes the file only when it changes something. */
+  remember(patch) {
+    const next = normalizeLast({ ...this.data.last, ...patch });
+    if (JSON.stringify(next) === JSON.stringify(this.data.last)) return;
+    this.data.last = next;
+    this.save();
   }
 
   upsertProfile(profile) {

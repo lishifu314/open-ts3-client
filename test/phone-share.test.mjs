@@ -51,10 +51,13 @@ test("starting: yes, no, and an error; the end that Android decides on", async (
   assert.equal(phoneCanShare(), true);
   const quality = { width: 1280, height: 720, frameRate: 30, bitrate: 2_500_000, hint: "detail" };
   let ended = null;
-  assert.equal(await startPhone(quality, (cause) => { ended = cause; }), true);
+  assert.deepEqual(await startPhone(quality, (cause) => { ended = cause; }), { sound: false });
   assert.deepEqual([calls[0].width, calls[0].fps, calls[0].still], [1280, 30, true]);
   globalThis.OTS3Share({ type: "ended", cause: "system" });
   assert.equal(ended, "system");
+  answers.start = { result: "with-sound" };
+  assert.deepEqual(await startPhone({ ...quality, sound: true }, () => {}), { sound: true });
+  assert.equal(calls.at(-1).sound, true);
   answers.start = { result: "cancelled" };
   assert.equal(await startPhone({ ...quality, hint: "motion" }, () => {}), false);
   assert.equal(calls.at(-1).still, false);

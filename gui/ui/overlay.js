@@ -87,6 +87,7 @@ export function openDialog({ title, sub = "", body = [], ok = null, cancel = "å
       api.closed = true;
       const at = stack.indexOf(api);
       if (at >= 0) stack.splice(at, 1);
+      if (node.querySelector("#toasts")) raiseToasts(); // they outlive the dialog
       node.close();
       node.remove();
       onClose?.(done);
@@ -110,6 +111,7 @@ export function openDialog({ title, sub = "", body = [], ok = null, cancel = "å
   node.showModal();
   if (isPhone()) node.focus(); // no keyboard before it is asked for
   stack.push(api);
+  if (document.querySelector("#toasts > *")) raiseToasts();
   api.refreshOk();
   render();
   return api;
@@ -322,11 +324,18 @@ export function onHold(node, fn, { text = false } = {}) {
 /* ---------------- toasts ---------------- */
 
 /** A short message at the top. `action`: { text, run }. */
+/** Above everything, and inside the open dialog: what lies outside of one cannot be tapped. */
+export function raiseToasts() {
+  const host = document.getElementById("toasts");
+  const home = stack.at(-1)?.node ?? document.body;
+  if (host.parentNode !== home) home.append(host);
+  try { host.hidePopover?.(); host.showPopover?.(); } catch { /* old WebView: below dialogs */ }
+  return host;
+}
+
 export function toast(message, { icon = "", tone = "", action = null, stay = 4000 } = {}) {
   if (!message) return;
-  const host = document.getElementById("toasts");
-  // An open dialog is in the top layer: a popover shows above it.
-  try { host.hidePopover?.(); host.showPopover?.(); } catch { /* old WebView: below dialogs */ }
+  const host = raiseToasts();
   for (const old of host.querySelectorAll(".toast")) if (old.dataset.text === message) old.remove();
   const node = h("div", { class: `toast glass ${tone}`, role: "status", dataset: { text: message } },
     icon ? ic(icon, 20) : null, h("span", {}, message),
@@ -335,6 +344,32 @@ export function toast(message, { icon = "", tone = "", action = null, stay = 400
   host.append(node);
   while (host.children.length > 4) host.firstChild.remove();
   if (stay) setTimeout(() => node.remove(), stay);
+  return node;
+}
+
+/** A message that has just come, at the top: a tap opens it, a push upwards sends it away. */
+export function showBanner({ face, title, place = "", text, run }) {
+  const host = raiseToasts();
+  for (const old of host.querySelectorAll(".banner")) old.remove();
+  const node = h("button", { class: "banner glass" }, face, h("span", { class: "line-text" }, h("b", {}, title, place ? h("small", {}, place) : null), h("small", {}, text)));
+  const leave = () => { clearTimeout(timer); node.classList.add("gone"); setTimeout(() => node.remove(), 220); };
+  let timer = setTimeout(leave, 5000);
+  let from = null;
+  node.addEventListener("pointerdown", (e) => { from = { x: e.clientX, y: e.clientY }; clearTimeout(timer); node.setPointerCapture(e.pointerId); });
+  node.addEventListener("pointermove", (e) => { if (from) node.style.translate = `0 ${Math.min(0, e.clientY - from.y)}px`; });
+  node.addEventListener("pointerup", (e) => {
+    const far = from ? Math.hypot(e.clientX - from.x, e.clientY - from.y) : 0;
+    const up = from && from.y - e.clientY > 14;
+    from = null;
+    node.style.translate = "";
+    if (up) return leave();
+    timer = setTimeout(leave, 3000);
+    if (far < 10) { leave(); run(); }
+    return undefined;
+  });
+  node.addEventListener("pointercancel", () => { from = null; node.style.translate = ""; timer = setTimeout(leave, 2000); });
+  node.addEventListener("keydown", (e) => { if (e.key === "Enter") { leave(); run(); } });
+  host.prepend(node);
 }
 
 export const fail = (error) => toast(error.message, { icon: "warning-circle:fill", tone: "bad", stay: 6000 });

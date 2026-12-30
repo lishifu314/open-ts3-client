@@ -278,7 +278,7 @@ test("HTTP: actions work, other web pages are refused, state events are deltas",
 test("every action refuses to run without a connection instead of crashing", async () => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "ots3-offline-"));
   const c = new GuiController({ store: new AppStore(path.join(dir, "config.json")), loadAudio: false });
-  const local = new Set(["chat-read", "chat-clear", "ptt", "identity-export", "contact", "channel-icon", "whisper", "stickers", "sticker-front", "sticker-remove", "update-check"]);
+  const local = new Set(["chat-read", "chat-clear", "ptt", "identity-export", "contact", "channel-icon", "whisper", "stickers", "sticker-front", "sticker-remove", "update-check", "update-download", "update-cancel", "song-order", "song-lyrics", "sounds", "sound-stop", "sound-rename", "sound-remove", "sound-share"]);
   for (const name of Object.keys(ACTIONS)) {
     if (local.has(name)) continue;
     await assert.rejects(c.action(name, { clientID: 1, channelID: 1, databaseID: 1, groupID: 1, id: 1, uid: "x", text: "x", key: "x", name: "xxx", nickname: "xxx", target: "client", targetDatabaseID: 1, fromDatabaseID: 1, path: "/", to: "/b" }), /尚未连接/, name);

@@ -1,6 +1,7 @@
 // Screen share on TeamSpeak 6 servers: the video, over WebRTC, from the sharer
 // to each viewer directly. The backend (src/gui/screen-share.mjs) only carries
 // the messages that set the connections up; they arrive in onSignal().
+import { phoneState } from "./phone.js";
 import { S, act, avatar, changed, clientById, h, hereId, ic, iconButton, isPhone, people, render, setVoice } from "./core.js";
 import { addressKinds, connection, describeWith, gathered, useful, whyNot } from "./ice.js";
 import { card, fail, hint, line, openDialog, segmented, slider, toast, toggle } from "./overlay.js";
@@ -53,6 +54,9 @@ const newPeer = (name, send, pc = connection()) => {
   return peer;
 };
 
+/** Asks for the sound as it is: without this Opus sends one channel, as for a voice. */
+export const inStereo = ({ type, sdp }) => ({ type, sdp: sdp.replace(/^a=fmtp:(\d+) (.*useinbandfec=1.*)$/gm, (all, id, rest) => (/stereo=1/.test(rest) || !new RegExp(`^a=rtpmap:${id} opus/`, "mi").test(sdp) ? all : `a=fmtp:${id} ${rest};stereo=1;maxaveragebitrate=128000`)) });
+
 /** This side's description with its addresses in it. What does not fit is returned to follow. */
 async function describeSelf(peer, description) {
   await peer.pc.setLocalDescription(description);
@@ -88,18 +92,19 @@ function closePeer(peer) {
 
 const stopTracks = (media) => { for (const track of media?.getTracks() ?? []) track.stop(); };
 
-async function startOnPhone(quality, askFirst) {
+async function startOnPhone(quality, askFirst, sound) {
   const q = QUALITY[quality];
   const stopped = () => { if (sharing) { stopSharing(); toast("共享停了", { icon: "monitor:fill" }); } };
-  if (!await startPhone(q, stopped)) return false; // Android asked, and the answer was no
+  const started = await startPhone({ ...q, sound }, stopped);
+  if (!started) return false; // Android asked, and the answer was no
   sharing = { media: null, quality: q, peers: new Map() };
   try {
-    await act("share-start", { name: "手机屏幕", audio: false, source: "screen", ask: askFirst });
+    await act("share-start", { name: "手机屏幕", audio: started.sound, source: "screen", ask: askFirst });
   } catch (error) {
     endSharing();
     throw error;
   }
-  toast("已经在共享了，可以切到别的软件", { icon: "monitor:fill" });
+  toast(sound && !started.sound ? "已经在共享了，但手机没让录声音，只有画面" : "已经在共享了，可以切到别的软件", { icon: "monitor:fill" });
   return true;
 }
 
@@ -203,7 +208,8 @@ export function openShare() {
   let quality = S.state.settings.shareQuality;
   let picked = null;
   const bridge = window.desktop?.share;
-  const audio = toggle(false, "带上电脑的声音", null);
+  const audio = toggle(phone, phone ? "带上手机的声音" : "带上电脑的声音", null);
+  const canHear = phone && (phoneState()?.sdk ?? 0) >= 29;
   const askFirst = toggle(false, "每个人都先问我", null);
   const note = hint(QUALITY[quality].note);
   const grid = h("div", { class: "share-grid", role: "radiogroup", "aria-label": "共享哪个画面" });
@@ -218,8 +224,8 @@ export function openShare() {
     title: "共享屏幕", width: 720, sheet: phone,
     body: phone ? [
       h("div", { class: "group" }, h("h3", { class: "label" }, "清晰度"), segmented(Object.entries(QUALITY).map(([value, q]) => ({ value, text: q.text })), quality, (v) => { quality = v; note.textContent = QUALITY[v].note; setVoice({ shareQuality: v }).catch(() => {}); }, "清晰度"), note),
-      card(line({ text: "每个人都先问我", sub: "不开的话，同频道的人点一下就能看", right: askFirst })),
-      hint("屏幕上的一切别人都看得到，包括弹出来的消息和输入的密码。手机里的声音不会传过去，你说话他们照常能听到。"),
+      card(canHear ? line({ text: "带上手机的声音", sub: "游戏、视频和音乐的声音，不会录进频道里的人说话", right: audio }) : null, line({ text: "每个人都先问我", sub: "不开的话，同频道的人点一下就能看", right: askFirst })),
+      hint(`屏幕上的一切别人都看得到，包括弹出来的消息和输入的密码。你说话他们照常能听到。${canHear ? "有的软件不让录声音，那就只有画面。" : "这台手机的安卓版本太老，传不了手机里的声音。"}`),
       hint("画面直接从手机传给每个人，看的人能知道你的 IP 地址。用流量时留意一下，看的人越多用得越多。"),
     ] : [
       bridge ? segmented([{ value: "screen", text: "整个屏幕" }, { value: "window", text: "一个窗口" }], kind, (v) => { kind = v; if (picked?.kind !== v) picked = sources.find((s) => s.kind === v) ?? null; draw(); dialog.refreshOk(); }, "共享什么") : null,
@@ -228,7 +234,7 @@ export function openShare() {
       card(line({ text: "带上电脑的声音", sub: "频道里的说话声也可能录进去", right: audio }), line({ text: "每个人都先问我", sub: "不开的话，同频道的人点一下就能看", right: askFirst })),
       hint("画面直接从你的电脑传给每个人，看的人能知道你的 IP 地址。最多 8 个人看。"),
     ],
-    ok: { text: "开始共享", disabled: () => Boolean(bridge) && !picked, run: () => (phone ? startOnPhone(quality, askFirst.checked) : start({ quality, audio: audio.checked, ask: askFirst.checked, picked })) },
+    ok: { text: "开始共享", disabled: () => Boolean(bridge) && !picked, run: () => (phone ? startOnPhone(quality, askFirst.checked, canHear && audio.checked) : start({ quality, audio: audio.checked, ask: askFirst.checked, picked })) },
   });
   if (bridge) {
     grid.append(h("p", { class: "empty" }, "正在找画面…"));
@@ -272,7 +278,7 @@ export async function watch(stream, tries = 0) {
     peer.phase = "connecting";
     render();
     await describe(peer, { type: "offer", sdp: offer });
-    const { sdp, rest } = await describeSelf(peer, await pc.createAnswer());
+    const { sdp, rest } = await describeSelf(peer, inStereo(await pc.createAnswer()));
     if (watching !== peer) return;
     await act("share-answer", { stream: stream.id, answer: sdp });
     for (const candidate of rest) send(candidate);
@@ -312,7 +318,7 @@ export async function onSignal(m) {
     else if (m.type === "candidate") await addCandidate(m.viewer ? sharing?.peers.get(m.viewer) : watching?.id === m.stream ? watching : null, m.candidate);
     else if (m.type === "offer" && watching?.id === m.stream) {
       await describe(watching, { type: "offer", sdp: m.sdp });
-      await watching.pc.setLocalDescription(await watching.pc.createAnswer());
+      await watching.pc.setLocalDescription(inStereo(await watching.pc.createAnswer()));
       await act("share-answer", { stream: m.stream, answer: watching.pc.localDescription.sdp });
     } else if (m.type === "share-ended") { if (sharing) { endSharing(); if (m.cause !== "stopped") toast("共享停了，和服务器断开了", { tone: "bad" }); } } else if (m.type === "watch-ended" && watching?.id === m.stream) {
       const { name } = watching;

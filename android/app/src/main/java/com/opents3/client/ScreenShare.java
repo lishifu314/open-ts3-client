@@ -1,10 +1,13 @@
 package com.opents3.client;
 
+import android.Manifest;
 import android.app.Activity;
 import android.content.Context;
 import android.content.Intent;
+import android.content.pm.PackageManager;
 import android.media.projection.MediaProjection;
 import android.media.projection.MediaProjectionManager;
+import android.os.Build;
 import android.os.Handler;
 import android.os.Looper;
 import android.util.Log;
@@ -13,6 +16,8 @@ import android.webkit.WebView;
 import org.json.JSONArray;
 import org.json.JSONException;
 import org.json.JSONObject;
+import org.webrtc.AudioSource;
+import org.webrtc.AudioTrack;
 import org.webrtc.DataChannel;
 import org.webrtc.EglBase;
 import org.webrtc.IceCandidate;
@@ -61,6 +66,9 @@ final class ScreenShare {
     private ScreenSource screen;
     private VideoSource source;
     private VideoTrack track;
+    private PhoneSound sound; // null: only the picture
+    private AudioSource audioSource;
+    private AudioTrack audioTrack;
     private boolean announced; // the service says that the screen is shared
 
     ScreenShare(Activity activity, WebView gui, int requestCode) {
@@ -172,7 +180,7 @@ final class ScreenShare {
         VoiceService.setSharing(activity, true, () -> {
             try {
                 begin(m, resultCode, data);
-                answer(m, "result", "started");
+                answer(m, "result", sound == null ? "started" : "with-sound");
             } catch (Throwable e) {
                 Log.w(TAG, "start: " + e);
                 release();
@@ -185,12 +193,6 @@ final class ScreenShare {
         Context app = activity.getApplicationContext();
         PeerConnectionFactory.initialize(PeerConnectionFactory.InitializationOptions.builder(app).createInitializationOptions());
         egl = EglBase.create();
-        factory = PeerConnectionFactory.builder()
-                .setVideoEncoderFactory(new PhoneEncoderFactory(egl.getEglBaseContext()))
-                .setVideoDecoderFactory(new SoftwareVideoDecoderFactory())
-                .createPeerConnectionFactory();
-        source = factory.createVideoSource(m.optBoolean("still"));
-        track = factory.createVideoTrack("screen", source);
         MediaProjectionManager manager = (MediaProjectionManager) activity.getSystemService(Context.MEDIA_PROJECTION_SERVICE);
         projection = manager.getMediaProjection(resultCode, data);
         projection.registerCallback(new MediaProjection.Callback() {
@@ -206,6 +208,25 @@ final class ScreenShare {
 
             public void onCapturedContentVisibilityChanged(boolean visible) { }
         }, main);
+        PeerConnectionFactory.Builder builder = PeerConnectionFactory.builder()
+                .setVideoEncoderFactory(new PhoneEncoderFactory(egl.getEglBaseContext()))
+                .setVideoDecoderFactory(new SoftwareVideoDecoderFactory());
+        if (m.optBoolean("sound") && Build.VERSION.SDK_INT >= 29
+                && activity.checkSelfPermission(Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED) {
+            sound = new PhoneSound(app, projection);
+            builder.setAudioDeviceModule(sound.module);
+        }
+        factory = builder.createPeerConnectionFactory();
+        source = factory.createVideoSource(m.optBoolean("still"));
+        track = factory.createVideoTrack("screen", source);
+        if (sound != null) {
+            MediaConstraints plain = new MediaConstraints(); // it is music as often as not: leave it as it is
+            for (String filter : new String[] { "googEchoCancellation", "googAutoGainControl", "googNoiseSuppression", "googHighpassFilter" }) {
+                plain.mandatory.add(new MediaConstraints.KeyValuePair(filter, "false"));
+            }
+            audioSource = factory.createAudioSource(plain);
+            audioTrack = factory.createAudioTrack("sound", audioSource);
+        }
         screen = new ScreenSource(app, egl.getEglBaseContext(), projection, source.getCapturerObserver(),
                 m.optInt("width", 1280), m.optInt("height", 720), Math.max(5, Math.min(60, m.optInt("fps", 30))));
         screen.start();
@@ -233,8 +254,14 @@ final class ScreenShare {
         track = null;
         if (source != null) source.dispose();
         source = null;
+        if (audioTrack != null) audioTrack.dispose();
+        audioTrack = null;
+        if (audioSource != null) audioSource.dispose();
+        audioSource = null;
         if (factory != null) factory.dispose();
         factory = null;
+        if (sound != null) sound.module.release();
+        sound = null;
         if (egl != null) egl.release();
         egl = null;
         if (announced) VoiceService.setSharing(activity, false, null);
@@ -270,8 +297,10 @@ final class ScreenShare {
                     ? RtpParameters.DegradationPreference.MAINTAIN_RESOLUTION : RtpParameters.DegradationPreference.MAINTAIN_FRAMERATE;
             sender.setParameters(parameters);
             // The TeamSpeak client does not answer an offer without sound.
-            pc.addTransceiver(MediaStreamTrack.MediaType.MEDIA_TYPE_AUDIO,
-                    new RtpTransceiver.RtpTransceiverInit(RtpTransceiver.RtpTransceiverDirection.SEND_ONLY, Collections.singletonList("screen")));
+            RtpTransceiver.RtpTransceiverInit heard = new RtpTransceiver.RtpTransceiverInit(
+                    RtpTransceiver.RtpTransceiverDirection.SEND_ONLY, Collections.singletonList("screen"));
+            if (audioTrack != null) pc.addTransceiver(audioTrack, heard);
+            else pc.addTransceiver(MediaStreamTrack.MediaType.MEDIA_TYPE_AUDIO, heard);
         }
 
         void offer(JSONObject call) {

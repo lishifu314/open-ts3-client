@@ -15,7 +15,8 @@ const ICONS = {
     plugs prohibit shield-check sidebar-simple sign-in sign-out sliders-horizontal smiley speaker-high speaker-slash
     star trash user-circle user-plus users-three upload-simple x circle info link lock-simple-open warning-circle
     identification-card user snowflake monitor monitor-play screencast corners-out corners-in picture-in-picture
-    frame-corners eyedropper bell palette gauge heart arrow-bend-up-left arrow-line-up at cursor-text`,
+    frame-corners eyedropper bell palette gauge heart arrow-bend-up-left arrow-line-up at cursor-text
+    repeat repeat-once shuffle queue microphone-stage subtitles megaphone scissors keyboard`,
   bold: `caret-down caret-left caret-right caret-up caret-up-down check hash minus plus x`,
   fill: `camera chat-circle-dots circle crown-simple ear envelope-simple folder folder-open gear-six hand-pointing
     identification-card image key keyboard microphone microphone-slash moon moon-stars music-note music-notes
@@ -24,7 +25,7 @@ const ICONS = {
     chats house game-controller sword crosshair trophy campfire film-slate book-open graduation-cap code
     briefcase airplane coffee heart lock-key bell hourglass-medium flag paint-brush headphones hash
     file file-zip file-text file-audio file-video chat-teardrop-text warning-circle funnel clock-counter-clockwise monitor monitor-play palette app-window check-circle info
-    download-simple`,
+    download-simple play pause stop skip-forward skip-back microphone-stage megaphone`,
 };
 
 const out = {};

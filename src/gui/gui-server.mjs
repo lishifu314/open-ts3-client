@@ -5,6 +5,7 @@ import { fileURLToPath } from "node:url";
 import { fromNodeWritable } from "@honeybbq/teamspeak";
 import { STATE_SECTIONS } from "./controller.mjs";
 import { getFile, imageType, pictureType, putFile } from "./file-store.mjs";
+import { MAX_PCM_BYTES, makeSound, readSound, shareSound } from "./sounds.mjs";
 import { MAX_STICKER_BYTES, shareSticker } from "./stickers.mjs";
 import { explainError } from "./ts3-errors.mjs";
 import { filePath } from "./ts3-actions.mjs";
@@ -95,7 +96,7 @@ async function readBytes(req, limit) {
     if (total <= limit) chunks.push(chunk);
     else if (total > limit * 8) break; // read on for a while: who is cut off while sending never sees the answer
   }
-  if (total > limit) throw new HttpError(413, "图片太大了");
+  if (total > limit) throw new HttpError(413, "太大了");
   return Buffer.concat(chunks);
 }
 
@@ -189,6 +190,23 @@ export async function createGuiServer({
         try {
           return sendJson(res, 200, { ok: true, ...(await shareSticker(controller, data)) });
         } catch (error) { throw explainError(error); }
+      }
+      case "GET /api/sound": {
+        const data = await readSound(controller, url.searchParams.get("from") ?? "", url.searchParams.get("file") ?? "").catch((error) => { throw explainError(error); });
+        return sendImage(res, data, "audio/ogg", true); // the name is made from the content
+      }
+      case "POST /api/sound": {
+        const q = url.searchParams;
+        const pcm = await readBytes(req, MAX_PCM_BYTES);
+        const { file, data } = makeSound(pcm, q.get("channels") === "2" ? 2 : 1, { sign: q.get("sign"), name: q.get("name") });
+        try {
+          return sendJson(res, 200, { ok: true, file, ...(q.get("to") === "server" ? await shareSound(controller, file, data) : controller.sounds.add(file, data)) });
+        } catch (error) { throw explainError(error); }
+      }
+      case "GET /api/song-cover": {
+        const image = await controller.songSite.cover(url.searchParams.get("key") ?? "");
+        if (!image) throw new HttpError(404, "没有封面");
+        return sendImage(res, image.data, image.type, true); // the key is made from its address
       }
       case "GET /api/file":
         return url.searchParams.get("view") === "1" ? sendPicture(res, url) : sendFile(res, url);
@@ -362,6 +380,9 @@ export async function createGuiServer({
     const unsignal = controller.onSignal?.((message) => {
       try { res.write(`event: signal\ndata: ${JSON.stringify(message)}\n\n`); } catch { /* connection is closing */ }
     });
+    const unalert = controller.alerts?.on((note) => {
+      try { res.write(`event: alert\ndata: ${JSON.stringify(note)}\n\n`); } catch { /* connection is closing */ }
+    });
     const heartbeat = setInterval(() => {
       try { res.write(": ping\n\n"); } catch { /* connection is closing */ }
     }, 15_000);
@@ -370,9 +391,24 @@ export async function createGuiServer({
       clearInterval(heartbeat);
       unsubscribe();
       unsignal?.();
+      unalert?.();
       sseClients.delete(res);
     };
     sseClients.add(res);
+    req.on("close", cleanup);
+    res.on("error", cleanup);
+  }
+
+  /** For NoticeFeed.java: one JSON object a line, and an empty line now and then to show that we live. */
+  function handleAlerts(req, res) {
+    res.writeHead(200, { "Content-Type": "application/x-ndjson; charset=utf-8", "Cache-Control": "no-cache", "X-Content-Type-Options": "nosniff" });
+    res.write("\n");
+    const line = (text) => { try { res.write(`${text}\n`); } catch { /* connection is closing */ } };
+    const off = controller.alerts.on((note) => { if (note.notify) line(JSON.stringify(note)); });
+    const beat = setInterval(() => line(""), 15_000);
+    beat.unref?.();
+    sseClients.add(res);
+    const cleanup = () => { clearInterval(beat); off(); sseClients.delete(res); };
     req.on("close", cleanup);
     res.on("error", cleanup);
   }
@@ -383,6 +419,10 @@ export async function createGuiServer({
       checkSender(req);
       if (url.pathname === "/api/events" && req.method === "GET") {
         handleEvents(req, res);
+        return;
+      }
+      if (url.pathname === "/api/alerts" && req.method === "GET") {
+        handleAlerts(req, res);
         return;
       }
       if (url.pathname.startsWith("/api/")) {

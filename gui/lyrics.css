@@ -1,0 +1,13 @@
+/* The lyrics over games: no box, readable on any picture. */
+@font-face { font-family: Inter; src: url(media/inter.woff2) format("woff2"); font-weight: 100 900; font-display: swap; unicode-range: U+0000-00FF; }
+* { box-sizing: border-box; }
+html, body { height: 100%; margin: 0; overflow: hidden; background: transparent; }
+body { display: flex; flex-direction: column; align-items: center; justify-content: flex-end; gap: 4px; padding: 10px 24px 14px; font-family: Inter, "PingFang SC", "Microsoft YaHei UI", "Microsoft YaHei", "Noto Sans SC", "Noto Sans CJK SC", sans-serif; text-align: center; color: #fff; }
+[data-spot="top"] { justify-content: flex-start; }
+p { max-width: 100%; margin: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; paint-order: stroke fill; -webkit-text-stroke: 5px rgba(5, 12, 28, .78); transition: opacity .25s; }
+#now { font-size: 34px; font-weight: 800; line-height: 46px; letter-spacing: .5px; color: var(--ice, #cdeaff); }
+#next { font-size: 20px; font-weight: 700; line-height: 30px; color: rgba(255, 255, 255, .88); }
+p:empty { opacity: 0; }
+.in { animation: in .22s ease-out; }
+@keyframes in { from { opacity: 0; translate: 0 8px; } }
+.waiting { opacity: .55; }

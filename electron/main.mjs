@@ -20,8 +20,9 @@ import { createGuiServer } from "../src/gui/gui-server.mjs";
 import { AppStore } from "../src/gui/store.mjs";
 import { readPackage } from "../src/gui/updates.mjs";
 import { GlobalMute } from "./global-mute.mjs";
+import { SoundKeys } from "./sound-keys.mjs";
 import { MusicView } from "./music-view.mjs";
-import { OverlayWindow } from "./overlay-window.mjs";
+import { CORNERS, LINES, OverlayWindow } from "./overlay-window.mjs";
 import { ScreenSource } from "./screen-source.mjs";
 import { TrayIcon } from "./tray.mjs";
 
@@ -79,12 +80,14 @@ let guiServer = null;
 let win = null;
 let music = null;
 let globalMute = null;
+let soundKeys = null;
 let overlay = null;
+let lyrics = null;
 let tray = null;
 let shuttingDown = false;
 let quitting = false; // closing the window really closes it
 let toldAboutTray = false;
-const sources = new ScreenSource({ skip: () => [overlay?.sourceId()] });
+const sources = new ScreenSource({ skip: () => [overlay?.sourceId(), lyrics?.sourceId()] });
 
 function appVersion() {
   return readPackage().version || app.getVersion(); // started from its folder, Electron would tell its own
@@ -96,6 +99,7 @@ async function startBackend() {
     appVersion: appVersion(),
   });
   guiServer = await createGuiServer({ controller, host: "127.0.0.1", port: PORT });
+  controller.resume().catch((error) => controller.addLog("warn", `自动连接：${error.message}`)); // back to the last channel
   return guiServer.url;
 }
 
@@ -125,7 +129,9 @@ function followState() {
   if (shuttingDown || !controller) return;
   const { settings } = controller;
   tray?.update({ on: settings.closeToTray, title: controller.client ? `TS3 语音 - ${controller.activeProfile?.name || "已连接"}` : "TS3 语音", voice: Boolean(controller.voice), muted: controller.inputMuted });
-  overlay?.update(settings, Boolean(win) && controller.phase === "connected");
+  const online = Boolean(win) && controller.phase === "connected";
+  overlay?.show(online && settings.overlay !== "off" ? settings.overlayCorner : "");
+  lyrics?.show(online && settings.lyrics !== "off" && controller.songSite.sounds ? settings.lyrics : "");
 }
 
 function createWindow(url) {
@@ -194,7 +200,8 @@ function createWindow(url) {
     music?.destroy();
     music = null;
     win = null;
-    overlay?.close(); // or it would keep the app open
+    overlay?.close(); // or they would keep the app open
+    lyrics?.close();
   });
 }
 
@@ -202,7 +209,9 @@ async function shutdown() {
   if (shuttingDown) return;
   shuttingDown = true;
   globalMute?.close();
+  soundKeys?.close();
   overlay?.close();
+  lyrics?.close();
   tray?.close();
   try { await controller?.close(); } catch { /* best effort */ }
   try { await guiServer?.close(); } catch { /* best effort */ }
@@ -221,6 +230,15 @@ function pressGlobalMute() {
 }
 ipcMain.handle("mute-key:set", (event, name) => (fromGui(event) && globalMute ? globalMute.set(String(name ?? "").slice(0, 60)) : false));
 
+/** A key of the sound board: plays its sound, or stops it when it is still out. */
+function pressSound(key) {
+  if (!controller?.voice) return;
+  const at = key.indexOf("/");
+  const done = controller.sounding?.key === key ? controller.action("sound-stop") : controller.action("sound-play", { from: key.slice(0, at), file: key.slice(at + 1) });
+  done.catch((error) => controller.addLog("warn", `音效没放出来：${error.message}`));
+}
+ipcMain.handle("sound-keys:set", (event, keys) => (fromGui(event) && soundKeys ? soundKeys.set(keys) : []));
+
 ipcMain.handle("share:sources", (event) => (fromGui(event) ? sources.list() : []));
 ipcMain.handle("share:pick", (event, id, audio) => { if (fromGui(event)) sources.pick(String(id), audio); });
 ipcMain.on("window:focus", (event) => { if (fromGui(event)) showWindow(); });
@@ -233,7 +251,14 @@ ipcMain.on("window:look", (event, look) => {
   if (process.platform !== "darwin") win.setTitleBarOverlay({ color: base, symbolColor: SYMBOLS, height: Math.round(TITLE_BAR * scale) });
 });
 
-ipcMain.handle("app:info", () => ({ version: appVersion(), platform: process.platform }));
+ipcMain.handle("app:info", () => ({ version: appVersion(), platform: process.platform, packaged: app.isPackaged }));
+ipcMain.handle("update:install", async (event) => {
+  const file = fromGui(event) ? controller?.updates.ready : "";
+  if (!file) return "安装包不见了，重新下载一次";
+  const why = await shell.openPath(file);
+  if (!why) setTimeout(quit, 800); // it cannot replace what is running
+  return why;
+});
 
 app.whenReady().then(async () => {
   if (!first) return;
@@ -244,8 +269,12 @@ app.whenReady().then(async () => {
     globalMute = new GlobalMute({ globalShortcut, onPress: pressGlobalMute });
     const muteKey = controller.settings.globalMuteKey;
     if (muteKey && !globalMute.set(muteKey)) controller.addLog("warn", `全局闭麦的快捷键 ${muteKey} 被别的软件占了，去 设置 里的 快捷键 换一个。`);
+    soundKeys = new SoundKeys({ globalShortcut, onPress: pressSound });
+    const lost = soundKeys.set(controller.settings.soundKeys);
+    if (lost.length) controller.addLog("warn", `音效板有 ${lost.length} 个快捷键被别的软件占了，去音效板里换一个。`);
     installMenu();
-    overlay = new OverlayWindow({ url });
+    overlay = new OverlayWindow({ url, page: "overlay.html", title: "TS3 语音悬浮窗", places: CORNERS });
+    lyrics = new OverlayWindow({ url, page: "lyrics.html", title: "TS3 语音歌词", places: LINES });
     tray = new TrayIcon({ show: showWindow, toggleMute: pressGlobalMute, quit });
     controller.subscribe(followState);
     followState();

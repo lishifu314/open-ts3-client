@@ -6,7 +6,9 @@ import android.content.Intent;
 import android.graphics.Color;
 import android.net.Uri;
 import android.util.Log;
+import android.view.MotionEvent;
 import android.view.View;
+import android.view.ViewConfiguration;
 import android.webkit.CookieManager;
 import android.webkit.RenderProcessGoneDetail;
 import android.webkit.WebResourceError;
@@ -18,6 +20,8 @@ import android.webkit.WebViewClient;
 import android.widget.FrameLayout;
 
 import org.json.JSONObject;
+
+import java.util.Locale;
 
 /**
  * The song-request site in its own WebView, placed over the rectangle the GUI
@@ -76,10 +80,16 @@ final class MusicPanel {
     void show(String url, double x, double y, double width, double height) {
         if (activity.isDestroyed() || url == null || !"https".equals(Uri.parse(url).getScheme())) return;
         if (view == null) create();
-        FrameLayout.LayoutParams p = new FrameLayout.LayoutParams((int) Math.round(width), (int) Math.round(height));
-        p.leftMargin = (int) Math.round(x);
-        p.topMargin = (int) Math.round(y);
-        view.setLayoutParams(p);
+        FrameLayout.LayoutParams p = (FrameLayout.LayoutParams) view.getLayoutParams();
+        int w = (int) Math.round(width);
+        int h = (int) Math.round(height);
+        int top = (int) Math.round(y);
+        if (p.width != w || p.height != h || p.topMargin != top) {
+            FrameLayout.LayoutParams next = new FrameLayout.LayoutParams(w, h);
+            next.topMargin = top;
+            view.setLayoutParams(next);
+        }
+        view.setTranslationX((float) x); // follows the page while a finger moves it
         view.setVisibility(View.VISIBLE);
         if (!shown) {
             shown = true;
@@ -121,9 +131,76 @@ final class MusicPanel {
                 && a.getAuthority() != null && a.getAuthority().equals(b.getAuthority());
     }
 
+    /** Whether the site moves something sideways at this place itself. Asked when a finger comes down. */
+    private static final String NEEDS_IT = "(function(e){for(;e&&e.nodeType===1;e=e.parentElement){"
+            + "if(e.matches('input,textarea,canvas,[draggable=true],[role=slider]'))return true;var s=getComputedStyle(e);"
+            + "if(/auto|scroll/.test(s.overflowX)&&e.scrollWidth>e.clientWidth+2||/^(none|pan-y|pinch-zoom)$/.test(s.touchAction))return true}"
+            + "return false})(document.elementFromPoint(%.1f,%.1f))";
+
+    /** A finger that goes sideways turns the pages of the GUI: from then on that page gets it. */
+    @SuppressLint("ViewConstructor")
+    private final class SiteView extends WebView {
+        private final int slop = ViewConfiguration.get(activity).getScaledTouchSlop();
+        private float downX; // on the screen: this view moves along
+        private float downY;
+        private boolean theirs; // the site keeps this finger
+        private boolean handed;
+        private int fingers; // counts them, so that a late answer is not taken for the next one
+
+        SiteView() {
+            super(activity);
+        }
+
+        @SuppressLint("ClickableViewAccessibility")
+        @Override
+        public boolean onTouchEvent(MotionEvent e) {
+            int action = e.getActionMasked();
+            if (action == MotionEvent.ACTION_DOWN) {
+                downX = e.getRawX();
+                downY = e.getRawY();
+                theirs = true; // until the site has answered
+                handed = false;
+                int mine = ++fingers;
+                float density = getResources().getDisplayMetrics().density;
+                evaluateJavascript(String.format(Locale.ROOT, NEEDS_IT, e.getX() / density, e.getY() / density), answer -> {
+                    if (mine == fingers) theirs = !"false".equals(answer);
+                });
+            } else if (action == MotionEvent.ACTION_POINTER_DOWN && !handed) {
+                fingers += 1;
+                theirs = true;
+            } else if (action == MotionEvent.ACTION_MOVE && !handed && !theirs) {
+                float dx = Math.abs(e.getRawX() - downX);
+                float dy = Math.abs(e.getRawY() - downY);
+                if (dy > slop && dy >= dx) {
+                    theirs = true; // it scrolls
+                } else if (dx > slop && dx > dy * 1.5f) {
+                    handed = true;
+                    MotionEvent cancel = MotionEvent.obtain(e);
+                    cancel.setAction(MotionEvent.ACTION_CANCEL);
+                    super.onTouchEvent(cancel);
+                    cancel.recycle();
+                    pass(e, MotionEvent.ACTION_DOWN, downX, downY);
+                }
+            }
+            if (!handed) return super.onTouchEvent(e);
+            if (action != MotionEvent.ACTION_POINTER_DOWN && action != MotionEvent.ACTION_POINTER_UP) pass(e, action, e.getRawX(), e.getRawY());
+            if (action == MotionEvent.ACTION_UP || action == MotionEvent.ACTION_CANCEL) handed = false;
+            return true;
+        }
+
+        private void pass(MotionEvent e, int action, float rawX, float rawY) {
+            int[] at = new int[2];
+            gui.getLocationOnScreen(at);
+            MotionEvent copy = MotionEvent.obtain(e.getDownTime(), e.getEventTime(), action, rawX - at[0], rawY - at[1], e.getMetaState());
+            copy.setSource(e.getSource());
+            gui.dispatchTouchEvent(copy);
+            copy.recycle();
+        }
+    }
+
     @SuppressLint("SetJavaScriptEnabled")
     private void create() {
-        view = new WebView(activity);
+        view = new SiteView();
         view.setBackgroundColor(Color.rgb(0x04, 0x07, 0x0d));
         WebSettings s = view.getSettings();
         s.setJavaScriptEnabled(true);

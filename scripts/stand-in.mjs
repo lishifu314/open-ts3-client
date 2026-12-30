@@ -366,8 +366,10 @@ export class StandIn {
 
 /** Lets `controller.connect()` reach the stand-in instead of the network. */
 export function connectTo(server) {
-  return async function connect(profile) {
+  return async function connect(profile, { autoVoice = false, muted = false, deaf = false } = {}) {
+    this.generation += 1;
     this.activeProfile = { id: "x", ...profile };
+    Object.assign(this, { inputMuted: muted, outputMuted: deaf });
     this.client = server.join(profile.nickname, { lineMiddleware: server.unpaced ? [] : [createPacer({ onFlood: () => this._noteFlood() })] });
     this._attachClientEvents(this.client);
     this._attachShare(this.client);
@@ -376,6 +378,8 @@ export function connectTo(server) {
     this.phase = "connected";
     this._openChats(this.client);
     this._sessionReady(this.client);
+    await this._goBack(this.activeProfile);
+    await this._openVoice(autoVoice);
     this._emitNow();
     return { ok: true };
   };

@@ -13,9 +13,13 @@ contextBridge.exposeInMainWorld("desktop", {
   },
   // System-wide mute key; false when it cannot be used or is already taken.
   setGlobalMute: (name) => ipcRenderer.invoke("mute-key:set", String(name ?? "")),
+  // Keys for the sound board, { sound: key }; answers with the sounds whose key is taken.
+  setSoundKeys: (keys) => ipcRenderer.invoke("sound-keys:set", { ...keys }),
   // Size of the interface and the colour behind the window's own buttons.
   setLook: ({ base, scale }) => ipcRenderer.send("window:look", { base: String(base), scale: Number(scale) }),
   focus: () => ipcRenderer.send("window:focus"),
+  // Starts the downloaded installer and ends the program; answers with what went wrong, or "".
+  installUpdate: () => ipcRenderer.invoke("update:install"),
   // Screen share: pick a source here, then getDisplayMedia() gets exactly that one.
   share: {
     sources: () => ipcRenderer.invoke("share:sources"),

@@ -87,10 +87,10 @@ function nameOf(data) {
   return { id, name: `${id}.${ending}` };
 }
 
-/** Where the stickers of this server are. */
-const homeOf = (c) => BigInt(c.snapshot.channels.find((channel) => channel.isDefault)?.id ?? c.client.channelID);
+/** Where the stickers and the sounds of this server are. */
+export const homeOf = (c) => BigInt(c.snapshot.channels.find((channel) => channel.isDefault)?.id ?? c.client.channelID);
 
-const refused = (error) => error instanceof ServerError && [ErrorCode.PermissionsClientInsufficient, ErrorCode.FileInvalidPermissions].includes(error.code);
+export const refused = (error) => error instanceof ServerError && [ErrorCode.PermissionsClientInsufficient, ErrorCode.FileInvalidPermissions].includes(error.code);
 
 async function upload(client, channelID, folder, name, data) {
   let noFolder = null;

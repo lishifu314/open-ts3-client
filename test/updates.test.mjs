@@ -1,5 +1,8 @@
 import assert from "node:assert/strict";
+import { createHash } from "node:crypto";
 import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
 import test from "node:test";
 import { notesOf } from "../scripts/release-notes.mjs";
 import { Updates, isNewer, readPackage, repositoryOf } from "../src/gui/updates.mjs";
@@ -51,6 +54,50 @@ test("finds the file for this device, says it once, and forgets it when it is go
   await assert.rejects(phone.check(), /403/);
   answer = () => { throw new TypeError("fetch failed"); };
   await assert.rejects(phone.check(), /连不上 GitHub/);
+});
+
+test("fetches the file, goes on after a break, and keeps nothing that is broken", async (t) => {
+  const real = globalThis.fetch;
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "ots3-updates-"));
+  t.after(() => { globalThis.fetch = real; fs.rmSync(dir, { recursive: true, force: true }); });
+  const data = Buffer.from(Array.from({ length: 300_000 }, (_, i) => (i * 7) % 251));
+  let digest = createHash("sha256").update(data).digest("hex");
+  const url = "https://github.com/a/b/releases/download/v9.0.0/x-android.apk";
+  const asked = [];
+  let breaks = 1;
+  globalThis.fetch = async (address, { headers }) => {
+    if (address.startsWith("https://api.github.com/")) return Response.json({ tag_name: "v9.0.0", body: "", assets: [{ name: "x-android.apk", browser_download_url: url, size: data.length, digest: `sha256:${digest}` }] });
+    const from = Number(/bytes=(\d+)-/.exec(headers.Range ?? "")?.[1] ?? 0);
+    asked.push(from);
+    const rest = data.subarray(from);
+    const broken = breaks > 0;
+    breaks -= 1;
+    return new Response(new ReadableStream({ start(c) { c.enqueue(new Uint8Array(rest.subarray(0, 100_000))); if (broken) return void setTimeout(() => c.error(new Error("gone")), 20); c.enqueue(new Uint8Array(rest.subarray(100_000))); c.close(); } }), { status: from ? 206 : 200 });
+  };
+  const make = () => new Updates({ pkg: { version: "0.6.2", repository: "https://github.com/a/b" }, platform: "android", dir });
+  const wait = async (u, phase) => { for (let i = 0; i < 400 && u.found.file?.phase !== phase; i += 1) await new Promise((r) => { setTimeout(r, 20); }); assert.equal(u.found.file?.phase, phase); };
+  const phone = make();
+  await phone.check();
+  assert.equal(phone.ready, "");
+  phone.download();
+  phone.download(); // a second tap changes nothing
+  await wait(phone, "ready");
+  assert.deepEqual(asked, [0, 100_000]);
+  assert.ok(phone.ready.endsWith("open-ts3-client-9.0.0-android.apk"));
+  assert.ok(fs.readFileSync(phone.ready).equals(data));
+  await phone.check();
+  assert.equal(phone.found.file.phase, "ready", "looking again does not forget it");
+
+  digest = "0".repeat(64);
+  const other = make();
+  await other.check();
+  other.download();
+  await wait(other, "failed");
+  assert.match(other.found.file.why, /坏的/);
+  assert.deepEqual(fs.readdirSync(dir), []);
+  other.download();
+  other.cancel();
+  assert.equal(other.found.file, null);
 });
 
 test("the version that would be published has its notes, everywhere the same number", () => {

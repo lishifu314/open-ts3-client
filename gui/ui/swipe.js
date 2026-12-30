@@ -1,117 +1,144 @@
 // Phones: a finger moves from page to page, and from a conversation back to its
-// list. The page under the finger and the one beside it move together; pages lie
-// directly on the snow, so one could not cover the other.
+// list. Both are scrollers of the browser that stop at each page (#pager and
+// #stack in index.html), so it is as smooth as any list: the finger holds the
+// page itself, and nothing here has to keep up. This file only tells where they
+// came to rest, brings them to where the program wants them, and moves the mark
+// behind the tabs along.
 import { S, isPhone, render } from "./core.js";
-import { overlayOpen } from "./overlay.js";
 import { setPage, showChat } from "./shell.js";
 import { closeStickers } from "./stickers.js";
 
 const $ = (id) => document.getElementById(id);
-const PAGES = { channels: "listChannels", private: "listPrivate", music: "musicView", me: "mePage" };
-const START = 12; // px before it counts as a swipe
-const FAR = 0.34; // of the width: let go here and it goes on by itself
-const FAST = 0.35; // px a millisecond
-const SETTLE_MS = 230;
-/** What needs the sideways movement for itself. */
-const OWN = "input, textarea, .slider, .segmented, .people-strip, .bottom, .stage, .send-btn";
+const REST_MS = 120; // without a movement for so long: it lies still
+const AIM_MS = 1200; // a movement of ours takes less than that
 
-let touch = null; // a finger that may become a swipe
-let slide = null; // { from, to, side, run, x0 }: what is moving now
-let swallow = 0; // the click after a swipe is not a tap
+/** One of the two scrollers. `rest(i)` when it lies still, `move(place)` while it does not. */
+class Sideways {
+  #aim = null; // where we send it, null while a finger decides
+  #until = 0;
+  #touched = false;
+  #timer = 0;
+
+  constructor(node, { rest, move = () => {} }) {
+    Object.assign(this, { node, rest, move, sliding: false });
+    for (const [type, on] of [["touchstart", true], ["touchend", false], ["touchcancel", false]]) {
+      node.addEventListener(type, (e) => {
+        this.#touched = on || e.touches.length > 0;
+        if (on) this.#aim = null;
+        else if (this.sliding) this.#wait();
+      }, { passive: true });
+    }
+    node.addEventListener("scroll", () => {
+      this.sliding = true;
+      note();
+      this.move(this.place, this.#aim === null);
+      this.#wait();
+    }, { passive: true });
+    node.addEventListener("scrollend", () => this.#rested());
+  }
+
+  get place() { return this.node.clientWidth ? this.node.scrollLeft / this.node.clientWidth : 0; }
+
+  go(i, smooth) {
+    if (!this.node.clientWidth || Math.abs(this.place - i) < 0.003) return;
+    this.#aim = i;
+    this.#until = Date.now() + AIM_MS;
+    const calm = matchMedia("(prefers-reduced-motion: reduce)").matches;
+    this.node.scrollTo({ left: i * this.node.clientWidth, behavior: smooth && !calm ? "smooth" : "instant" });
+  }
+
+  #wait() {
+    clearTimeout(this.#timer);
+    this.#timer = setTimeout(() => this.#rested(), REST_MS);
+  }
+
+  #rested() {
+    if (!this.sliding) return;
+    const i = Math.round(this.place);
+    const onTheWay = this.#aim !== null && i !== this.#aim && Date.now() < this.#until;
+    if (this.#touched || onTheWay || Math.abs(this.place - i) > 0.02) return void this.#wait();
+    clearTimeout(this.#timer);
+    this.#aim = null;
+    this.sliding = false;
+    note();
+    this.rest(i);
+  }
+}
+
+let pager = null;
+let stack = null;
+/** While something moves, news from the server wait: see take() in app.js. */
+const note = () => { S.local.sliding = Boolean(pager?.sliding || stack?.sliding); };
 
 /** The pages that can be reached now, in the order of the tabs. */
-const order = () => [...$("tabs").querySelectorAll(".tab")].filter((tab) => !tab.hidden && !tab.disabled).map((tab) => tab.dataset.page);
-const nodeOf = (page) => (page === "channels" && $("app").dataset.online === "false" ? $("login") : $(PAGES[page]));
+const tabs = () => [...$("tabs").querySelectorAll(".tab")].filter((tab) => !tab.hidden && !tab.disabled);
 
-/** What comes in when the finger goes this way (1 is to the right), or null. */
-function next(way) {
-  const { page, chatOpen } = S.local;
-  if (chatOpen) return way > 0 ? { page, from: [$("chatView")], to: [nodeOf(page), document.querySelector(".bottom")], run: () => { closeStickers(); showChat(false); } } : null;
-  const pages = order();
-  const target = pages[pages.indexOf(page) - way];
-  return target ? { page: target, from: [nodeOf(page)], to: [nodeOf(target)], run: () => setPage(target) } : { from: [nodeOf(page)], to: [], run: null };
+/* ---------------- the mark behind the tabs ---------------- */
+
+let places = []; // where the mark is at each page, in px
+let ride = null; // the browser moves it with the pages, without waiting for us
+
+function layMark(list) {
+  const mark = $("tabPill");
+  places = list.map((tab) => tab.offsetLeft);
+  mark.style.setProperty("--tab", `${list[0]?.offsetWidth ?? 0}px`);
+  ride?.cancel();
+  ride = window.ScrollTimeline && list.length > 1
+    ? mark.animate(places.map((x) => ({ translate: `${x}px 0` })), { timeline: new ScrollTimeline({ source: pager.node, axis: "x" }), fill: "both" }) : null;
+  moveMark();
 }
 
-const move = (nodes, x) => { for (const node of nodes) node.style.translate = `${x}px 0`; };
-
-function place(x) {
-  const width = innerWidth;
-  move(slide.from, x);
-  move(slide.to, x - slide.way * width);
+function moveMark() {
+  const i = Math.max(0, Math.min(places.length - 1, pager.place));
+  const [from, to] = [places[Math.floor(i)] ?? 0, places[Math.ceil(i)] ?? 0];
+  $("tabPill").style.translate = `${from + (to - from) * (i % 1)}px 0`;
 }
 
-function begin(way) {
-  const found = next(way);
-  if (!found) return false;
-  document.activeElement?.blur?.();
-  slide = { ...found, way };
-  for (const node of slide.to) node.classList.add("beside");
-  S.local.sliding = found.page ?? S.local.page; // drawn from now on: see renderAll
-  render();
-  return true;
+/* ---------------- what the program wants ---------------- */
+
+let laid = "";
+let page = "";
+let open = false;
+
+/** After every drawing: the page and the conversation that should be seen. */
+export function renderPages() {
+  if (!isPhone()) { laid = ""; return; }
+  const list = tabs();
+  const names = list.map((tab) => tab.dataset.page);
+  const key = `${names} ${pager.node.clientWidth} ${$("tabs").offsetWidth}`;
+  const fresh = key !== laid; // turned, connected, or just started: no movement, it is simply there
+  laid = key;
+  if (fresh || page !== S.local.page) pager.go(Math.max(0, names.indexOf(S.local.page)), !fresh);
+  if (fresh || open !== S.local.chatOpen) stack.go(S.local.chatOpen ? 1 : 0, !fresh);
+  page = S.local.page;
+  open = S.local.chatOpen;
+  if (fresh) layMark(list);
 }
 
-function clear() {
-  for (const node of [...slide.from, ...slide.to]) { node.style.translate = ""; node.classList.remove("beside", "settling"); }
-  slide = null;
-  S.local.sliding = "";
-}
-
-/** Let go: on to the next page, or back to where it was. */
-function finish(go) {
-  const done = slide;
-  for (const node of [...done.from, ...done.to]) node.classList.add("settling");
-  place(go ? done.way * innerWidth : 0);
-  setTimeout(() => {
-    if (slide !== done) return;
-    clear();
-    if (go) done.run(); else render();
-  }, SETTLE_MS);
-}
-
-function down(e) {
-  if (e.pointerType !== "touch") return;
-  if (!e.isPrimary) { touch = null; return; } // two fingers are no swipe
-  if (slide || !isPhone() || !S.state || S.local.panelOpen || overlayOpen() || e.target.closest(OWN)) return;
-  touch = { id: e.pointerId, x: e.clientX, y: e.clientY, way: 0, last: e.clientX, at: e.timeStamp, speed: 0 };
-}
-
-function moved(e) {
-  if (!touch || e.pointerId !== touch.id) return;
-  const dx = e.clientX - touch.x;
-  if (!touch.way) {
-    const dy = Math.abs(e.clientY - touch.y);
-    if (dy > 10 && dy > Math.abs(dx)) { touch = null; return; }
-    if (Math.abs(dx) < START || Math.abs(dx) < dy * 1.4) return;
-    const way = Math.sign(dx);
-    if (!begin(way)) { touch = null; return; } // to the left in a conversation: answers a message
-    touch.way = way;
-    $("app").setPointerCapture?.(touch.id);
-  }
-  const dt = e.timeStamp - touch.at;
-  if (dt > 0) touch.speed = touch.speed * 0.4 + ((e.clientX - touch.last) / dt) * 0.6;
-  touch.last = e.clientX;
-  touch.at = e.timeStamp;
-  const pulled = Math.max(0, (dx - touch.way * START) * touch.way);
-  place(touch.way * (slide.run ? pulled : pulled * 0.25)); // nothing further that way: it only gives a little
-}
-
-function up(e) {
-  if (!touch || e.pointerId !== touch.id) return;
-  const { way, last, x, speed, at } = touch;
-  touch = null;
-  if (!way || !slide) return;
-  swallow = Date.now() + 350;
-  const resting = e.timeStamp - at > 90;
-  const fast = resting ? 0 : speed * way;
-  const go = e.type === "pointerup" && Boolean(slide.run) && fast > -FAST && (fast > FAST || (last - x) * way > innerWidth * FAR);
-  finish(go);
-}
-
-export function wireSwipes() {
-  const app = $("app");
-  app.addEventListener("pointerdown", down);
-  app.addEventListener("pointermove", moved);
-  for (const type of ["pointerup", "pointercancel"]) app.addEventListener(type, up);
-  app.addEventListener("click", (e) => { if (Date.now() < swallow) { e.preventDefault(); e.stopPropagation(); } }, true);
+export function wireSwipes({ moved }) {
+  pager = new Sideways($("pager"), {
+    move(place, byHand) {
+      if (!ride) moveMark();
+      if (byHand) for (const [i, tab] of tabs().entries()) tab.toggleAttribute("aria-current", i === Math.round(place));
+      moved();
+    },
+    rest(i) {
+      const name = tabs()[i]?.dataset.page;
+      if (!isPhone() || !name || name === S.local.page) return void render();
+      page = name; // it is there already
+      setPage(name);
+    },
+  });
+  stack = new Sideways($("stack"), {
+    move(_place, byHand) {
+      if (byHand && document.activeElement?.closest?.("#chatView")) document.activeElement.blur(); // the keyboard goes
+    },
+    rest(i) {
+      if (!isPhone()) return;
+      open = i === 1;
+      if (!open) { closeStickers(); S.local.chatThere = false; }
+      if (S.local.chatOpen !== open) showChat(open);
+      else render();
+    },
+  });
 }

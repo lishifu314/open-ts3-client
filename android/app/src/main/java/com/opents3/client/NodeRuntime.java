@@ -51,9 +51,9 @@ final class NodeRuntime {
     }
 
     static synchronized void start(Context context, Listener listener) {
-        if (readyUrl != null) { listener.onReady(readyUrl); return; }
-        if (failure != null) { listener.onError(failure); return; }
-        listeners.add(listener);
+        if (readyUrl != null) { if (listener != null) listener.onReady(readyUrl); return; }
+        if (failure != null) { if (listener != null) listener.onError(failure); return; }
+        if (listener != null) listeners.add(listener);
         if (started) return;
         started = true;
         final Context app = context.getApplicationContext();

@@ -6,6 +6,7 @@ import { openFiles } from "./files.js";
 import { openPermissions } from "./perms.js";
 import { showChat } from "./shell.js";
 import { streamOf } from "./share.js";
+import { songOf, songsKey } from "./songs.js";
 import { bandwidth, codecName, codecText } from "./codec.js";
 
 const $ = (id) => document.getElementById(id);
@@ -56,7 +57,7 @@ function watchChip(c) {
 export function memberRow(c, size = 34) {
   const mine = c.id === selfId();
   const row = h("button", { class: "member", dataset: { member: c.id }, onclick: (e) => (mine ? null : memberMenu(c, e.currentTarget, e)) },
-    avatar(c, size), h("span", { class: "member-name" }, h("b", {}, c.nickname), mine ? h("small", {}, "我") : c.isAway && c.awayMessage ? h("small", {}, c.awayMessage) : null),
+    avatar(c, size), h("span", { class: "member-name" }, h("b", {}, c.nickname), mine ? h("small", {}, "我") : songOf(c.id) ? h("small", { class: "song-small" }, ic("music-note:fill", 13), songOf(c.id)) : c.isAway && c.awayMessage ? h("small", {}, c.awayMessage) : null),
     h("span", { class: "member-state" }, streamOf(c.id) ? watchChip(c) : null, level(), statusIcons(c)));
   if (!mine) onHold(row, (e) => memberMenu(c, row, e));
   if (can("i_client_move_power") || mine) {
@@ -124,7 +125,7 @@ function acceptDrop(node, ch) {
 
 export function renderChannels() {
   const query = S.local.search.trim().toLowerCase();
-  const input = [S.state.streams.list, Boolean(S.state.streams.mine), S.state.channels, S.state.clients, S.state.channelIcons, S.state.contacts, hereId(), selfId(), query, S.local.unread, [...S.local.expanded], S.state.limitations, S.state.voice.inputMuted, S.state.voice.outputMuted, S.state.voice.active, isPhone()];
+  const input = [S.state.streams.list, Boolean(S.state.streams.mine), S.state.channels, S.state.clients, S.state.channelIcons, S.state.contacts, hereId(), selfId(), query, S.local.unread, [...S.local.expanded], S.state.limitations, S.state.voice.inputMuted, S.state.voice.outputMuted, S.state.voice.active, isPhone(), songsKey()];
   if (!changed("channels", input)) return;
   const index = childrenIndex();
   const here = channelById(hereId());

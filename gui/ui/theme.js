@@ -70,9 +70,44 @@ window.addEventListener("resize", () => { if (phonePercent !== 100) phoneScale(p
 /* ---------------- falling snow ---------------- */
 
 const FRAME_MS = 1000 / 30;
+const SPRITE = 96; // px, drawn once for each shape and then only turned and scaled
 let canvas = null;
 let timer = 0;
 let flakes = [];
+
+/** Six-armed crystals, [branches as [place on the arm, length], what the tip has]. */
+const CRYSTALS = [
+  { twigs: [[0.42, 0.3], [0.68, 0.22]], tip: "none", heart: 0.16 },
+  { twigs: [[0.55, 0.34]], tip: "diamond", heart: 0.2 },
+  { twigs: [[0.3, 0.2], [0.52, 0.27], [0.74, 0.18]], tip: "none", heart: 0 },
+  { twigs: [[0.6, 0.26]], tip: "dot", heart: 0.26 },
+  { twigs: [[0.36, 0.24], [0.62, 0.32]], tip: "dot", heart: 0 },
+];
+
+function crystal({ twigs, tip, heart }, tone) {
+  const sprite = document.createElement("canvas");
+  sprite.width = sprite.height = SPRITE;
+  const g = sprite.getContext("2d");
+  const r = SPRITE / 2 - 7;
+  g.translate(SPRITE / 2, SPRITE / 2);
+  g.strokeStyle = g.fillStyle = `rgb(${tone})`;
+  g.shadowColor = `rgba(${tone}, .8)`;
+  g.shadowBlur = 5;
+  g.lineWidth = 4.6;
+  g.lineCap = g.lineJoin = "round";
+  for (let i = 0; i < 6; i += 1) {
+    g.beginPath();
+    g.moveTo(0, 0);
+    g.lineTo(0, -r * (tip === "diamond" ? 0.76 : 1));
+    for (const [at, length] of twigs) for (const side of [-1, 1]) { g.moveTo(0, -r * at); g.lineTo(side * r * length * 0.87, -r * (at + length * 0.5)); }
+    if (tip === "diamond") { g.moveTo(0, -r * 0.76); g.lineTo(r * 0.1, -r * 0.88); g.lineTo(0, -r); g.lineTo(-r * 0.1, -r * 0.88); g.closePath(); }
+    if (heart) { g.moveTo(0, -r * heart); g.lineTo(r * heart * 0.866, -r * heart * 0.5); }
+    g.stroke();
+    if (tip === "dot") { g.beginPath(); g.arc(0, -r, 3.6, 0, 6.2832); g.fill(); }
+    g.rotate(Math.PI / 3);
+  }
+  return sprite;
+}
 
 function fall(on, color) {
   const want = on && !matchMedia("(prefers-reduced-motion: reduce)").matches;
@@ -83,17 +118,24 @@ function fall(on, color) {
     return;
   }
   const tone = toRgb(isHex(color) ? color : "#dcefff").join(", ");
-  if (canvas) { canvas.dataset.tone = tone; return; }
+  if (canvas?.dataset.tone === tone) return;
+  const sprites = CRYSTALS.map((shape) => crystal(shape, tone));
+  if (canvas) { canvas.dataset.tone = tone; canvas.sprites = sprites; return; }
   canvas = document.createElement("canvas");
   canvas.className = "falling";
   canvas.dataset.tone = tone;
+  canvas.sprites = sprites;
   document.querySelector(".wall").append(canvas);
   const g = canvas.getContext("2d");
+  // Near ones are larger, brighter and faster; each swings and turns at its own pace.
   const flake = (y) => {
-    const depth = Math.random();
-    return { x: Math.random(), y, r: 0.8 + depth * 2.4, speed: 0.018 + depth * 0.04, sway: Math.random() * 6.28, alpha: 0.25 + depth * 0.5 };
+    const near = Math.random() ** 1.6;
+    return {
+      x: Math.random(), y, r: 5 + near * 11, speed: 0.022 + near * 0.05, alpha: 0.3 + near * 0.55, shape: Math.floor(Math.random() * CRYSTALS.length),
+      sway: Math.random() * 6.28, pace: 0.4 + Math.random() * 0.6, wide: 0.008 + Math.random() * 0.018, turn: Math.random() * 6.28, spin: (Math.random() - 0.5) * 0.9,
+    };
   };
-  flakes = Array.from({ length: isPhone() ? 26 : 60 }, () => flake(Math.random()));
+  flakes = Array.from({ length: isPhone() ? 24 : 54 }, () => flake(Math.random() * 1.1 - 0.05));
   let last = 0;
   const step = (now) => {
     if (!canvas) return;
@@ -105,16 +147,20 @@ function fall(on, color) {
     const w = Math.round(innerWidth * scale);
     const height = Math.round(innerHeight * scale);
     if (canvas.width !== w || canvas.height !== height) { canvas.width = w; canvas.height = height; }
+    g.setTransform(1, 0, 0, 1, 0, 0);
     g.clearRect(0, 0, w, height);
     for (const f of flakes) {
       f.y += f.speed * dt;
-      f.sway += dt * 0.7;
-      if (f.y > 1.02) Object.assign(f, flake(-0.02));
-      g.fillStyle = `rgba(${canvas.dataset.tone}, ${f.alpha})`;
-      g.beginPath();
-      g.arc((f.x + Math.sin(f.sway) * 0.012) * w, f.y * height, f.r * scale, 0, 6.2832);
-      g.fill();
+      f.sway += dt * f.pace;
+      f.turn += dt * f.spin;
+      if (f.y > 1.04) Object.assign(f, flake(-0.04));
+      const size = f.r * scale;
+      const [cos, sin] = [Math.cos(f.turn), Math.sin(f.turn)];
+      g.setTransform(cos, sin, -sin, cos, (f.x + Math.sin(f.sway) * f.wide) * w, f.y * height);
+      g.globalAlpha = f.alpha;
+      g.drawImage(canvas.sprites[f.shape], -size, -size, size * 2, size * 2);
     }
+    g.globalAlpha = 1;
   };
   timer = requestAnimationFrame(step);
 }

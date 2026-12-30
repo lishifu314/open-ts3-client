@@ -1,9 +1,9 @@
 // Sounds and notifications: what happens while nobody looks at the window.
 // The sounds are made here, so there are no files and no licences.
-import { S, clientById, hereId, online, peopleIn, selfId } from "./core.js";
-import { isForMe, previewText, splitQuote } from "./format.js";
-import { openPrivate, setPage, showChat } from "./shell.js";
-import { allNames, myName } from "./talk.js";
+// What there is to tell comes from src/gui/alerts.mjs.
+import { S, avatar, clientById, clientByUid, hereId, isPhone, online, peopleIn, selfId } from "./core.js";
+import { closeAll, overlayOpen, showBanner } from "./overlay.js";
+import { openPanel, openPrivate, setPage, showChat } from "./shell.js";
 
 /** Notes as [frequency, start, length] in Hz and seconds. */
 const SOUNDS = {
@@ -44,31 +44,55 @@ export function play(name, volume = S.state.settings.soundVolume) {
   } catch { /* no sound device */ }
 }
 
-/** Away from the window: another program is in front, or the phone is locked. */
-const unseen = () => document.hidden || !document.hasFocus();
+/** On the phone the app itself tells what happens in the background: NoticeFeed.java. */
+const byPhone = () => Boolean(window.OTS3Shell);
+/** Away from the window: another program is in front, or the phone is locked. (On the phone the song site may have the focus.) */
+const unseen = () => document.hidden || (!byPhone() && !document.hasFocus());
 
 /** What a notification leads to: a private conversation, or CHANNEL for the chat of our channel. */
 const CHANNEL = "#";
+let waiting = ""; // tapped before the page was ready
 function open(uid) {
-  if (!uid || !online()) return;
-  if (uid !== CHANNEL) return openPrivate(uid, (S.state.conversations ?? []).find((c) => c.uid === uid)?.name ?? "");
+  if (!uid) return;
+  if (!S.state || !online()) { waiting = uid; return; }
+  waiting = "";
+  closeAll();
+  openPanel(false);
+  if (uid !== CHANNEL) return void openPrivate(uid, (S.state.conversations ?? []).find((c) => c.uid === uid)?.name ?? "");
   setPage("channels");
   showChat(true);
 }
 
-function notify(title, body, uid) {
-  if (!S.state.settings.notify || !unseen()) return;
-  if (window.OTS3Shell?.showNotice) return void window.OTS3Shell.showNotice(title, body, uid || "");
+/** This conversation is on the screen right now. */
+function reading(uid) {
+  if (overlayOpen() || (isPhone() && (S.local.panelOpen || !S.local.chatOpen))) return false;
+  return uid === CHANNEL ? S.local.page === "channels" : S.local.page === "private" && S.local.peer === uid;
+}
+
+function notify(n) {
   if (!("Notification" in window)) return;
   if (Notification.permission === "default") return void Notification.requestPermission();
   if (Notification.permission !== "granted") return;
-  const note = new Notification(title, { body, tag: uid || title, silent: true }); // the sound is ours
+  const note = new Notification(n.title, { body: n.text, tag: n.uid || n.title, silent: true }); // the sound is ours
   note.onclick = () => {
     window.focus();
     window.desktop?.focus?.();
-    open(uid);
+    open(n.uid);
     note.close();
   };
+}
+
+/** Called once for each thing that src/gui/alerts.mjs tells. */
+export function onAlert(n) {
+  if (!S.state) return;
+  const away = unseen();
+  const read = !away && reading(n.uid);
+  if (n.sound && !n.quiet && !(away && byPhone()) && !(read && n.kind === "channel")) play(n.sound);
+  if (!n.notify || read) return;
+  if (away) { if (!byPhone()) notify(n); return; }
+  if (!["private", "called", "channel"].includes(n.kind)) return; // app.js shows the others
+  const who = clientByUid(n.kind === "private" ? n.uid : n.face) ?? { nickname: n.who, uid: n.uid };
+  showBanner({ face: avatar(who, 42, { ring: false }), title: n.title, place: n.room ?? "", text: n.text || " ", run: () => open(n.uid) });
 }
 
 let before = null;
@@ -78,14 +102,14 @@ export function renderAlerts() {
   const s = S.state;
   const now = {
     phase: s.phase, here: hereId(), ids: new Set(peopleIn(hereId()).map((c) => c.id)), input: s.voice.inputMuted, output: s.voice.outputMuted, active: s.voice.active,
-    notice: s.notices.at(-1)?.id ?? 0, streams: new Set(s.streams.list.filter((x) => clientById(x.clientID)?.channelID === hereId()).map((x) => x.id)),
-    last: new Map((s.conversations ?? []).map((c) => [c.uid, c.messages.at(-1)?.ts ?? 0])), said: online() ? Math.max(before?.said ?? 0, (s.chat ?? []).at(-1)?.id ?? 0) : 0,
+    streams: new Set(s.streams.list.filter((x) => clientById(x.clientID)?.channelID === hereId()).map((x) => x.id)),
   };
   const old = before;
   before = now;
+  if (waiting && online()) queueMicrotask(() => open(waiting));
   if (!old) return;
   const sound = (name) => { if (s.settings.sounds) play(name); };
-  if (old.phase === "connected" && now.phase === "reconnecting") { sound("lost"); notify("和服务器断开了", "正在自动重连"); }
+  if (old.phase === "connected" && now.phase === "reconnecting") sound("lost");
   if (old.phase === "reconnecting" && now.phase === "connected") sound("back");
   if (!online() || old.phase !== "connected" || now.phase !== "connected") return;
 
@@ -97,22 +121,6 @@ export function renderAlerts() {
     if (came) sound("join");
     else if (went) sound("leave");
     if ([...now.streams].some((id) => !old.streams.has(id))) sound("share");
-  }
-  for (const n of s.notices.filter((x) => x.id > old.notice)) {
-    if (n.kind !== "poke") continue;
-    if (!quiet) sound("poke");
-    notify(`${n.from} 戳了你一下`, n.text || "", n.uid);
-  }
-  const called = (s.chat ?? []).findLast((m) => m.id > old.said && !m.self && !m.old && m.kind === "channel" && isForMe(m.text, myName(), allNames()));
-  if (called) {
-    if (!quiet) sound("call");
-    notify(`${called.from} ${splitQuote(called.text).quote?.name ? "回复了你" : "叫你"}`, previewText(called.text), CHANNEL);
-  }
-  for (const c of s.conversations ?? []) {
-    const m = c.messages.at(-1);
-    if (!m || m.self || m.kind === "poke" || m.ts <= (old.last.get(c.uid) ?? 0) || Date.now() - m.ts > 60_000) continue;
-    if (!quiet) sound("message");
-    notify(c.name || "私聊", previewText(m.text), c.uid);
   }
 }
 

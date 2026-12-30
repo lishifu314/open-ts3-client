@@ -7,10 +7,11 @@ export const S = {
   local: {
     page: "channels", // "channels" | "private" | "music" | "me"
     chatOpen: false, // phones: list or conversation
+    chatThere: false, // it lies beside the list, also while it moves out
     peer: "", // unique id of the open private conversation
     peerName: "",
     panelOpen: false, // voice panel as a sheet
-    sliding: "", // the page that a finger is pulling in: ui/swipe.js
+    sliding: false, // the pages are moving: ui/swipe.js
     formOpen: false,
     search: "",
     expanded: new Set(), // channels whose people are listed

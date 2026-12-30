@@ -254,7 +254,7 @@ export class BrowserAudio {
       this.refreshDevices(); // labels become visible after permission
     } catch (error) {
       stream?.getTracks().forEach((t) => t.stop());
-      const message = error?.name === "NotAllowedError" ? "麦克风权限被拒绝" : String(error?.message ?? error);
+      const message = error?.name === "NotAllowedError" ? "麦克风权限被拒绝" : error?.name === "NotFoundError" ? "没有找到麦克风" : String(error?.message ?? error);
       this.#setState({ capture: "error", error: message });
       this.#send({ type: "capture-state", active: false, error: message });
     }

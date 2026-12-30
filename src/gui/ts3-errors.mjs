@@ -38,6 +38,9 @@ const TEXT = new Map([
   [ErrorCode.PrivilegeKeyInvalid, "权限密钥无效，或者已经用过了"],
 ]);
 
+/** The server itself said no: trying again changes nothing. */
+export const isRefusal = (error) => error instanceof ServerError || error?.cause instanceof ServerError;
+
 /** An error with a message for the user; the original stays in `cause`. */
 export function explainError(error) {
   if (error instanceof S3TransferError) {

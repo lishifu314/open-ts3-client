@@ -51,6 +51,15 @@ export function withChannels(pcm, channels) {
   return out;
 }
 
+/** Two frames of the same size as one. Too loud becomes as loud as possible. */
+export function addFrames(a, b) {
+  const out = Buffer.allocUnsafe(a.length);
+  for (let i = 0; i < a.length; i += 2) out.writeInt16LE(Math.max(-32768, Math.min(32767, a.readInt16LE(i) + b.readInt16LE(i))), i);
+  return out;
+}
+
+const CLIP_FRAME_BYTES = AUDIO_FRAME_BYTES * 2; // clips are in stereo
+
 /**
  * Opus 48 kHz codec for TeamSpeak voice: Opus Voice is mono, Opus Music is
  * stereo. Each decoder instance is stateful; create one per remote speaker
@@ -80,6 +89,11 @@ export class OpusVoiceCodec {
   setBitsPerSecond(value) {
     this.bitsPerSecond = value;
     this.encoder.set(Ctl.BITRATE, value);
+  }
+
+  /** Sounds from the sound board are no speech: coded as such they would lose their highs. */
+  setSignal(music) {
+    this.encoder.set(Ctl.SIGNAL, music ? Signal.MUSIC : this.music ? Signal.AUTO : Signal.VOICE);
   }
 
   /** Encode exactly one 20 ms PCM frame, mono or stereo, into a TS3-safe Opus packet. */
@@ -171,6 +185,8 @@ export class VoiceSession {
     this.mixer = null;
     this.clockRunning = false;
     this.txWindow = [];
+    this.clip = null; // a sound for everybody: { pcm, frames, sent, heard, onEnd }
+    this.clipClock = null; // sends it while there is no microphone
     this.onLog = onLog;
     this.onError = onError;
     this.onActivity = typeof onActivity === "function" ? onActivity : null;
@@ -233,7 +249,7 @@ export class VoiceSession {
     return {
       hasInputHardware: this.capture !== null && !this.stopping,
       hasOutputHardware: this.playback !== null && !this.stopping,
-      isInputMuted: this.inputMuted,
+      isInputMuted: this.inputMuted && !this.clip, // a sound is sent all the same
       isOutputMuted: this.outputMuted,
     };
   }
@@ -246,6 +262,7 @@ export class VoiceSession {
   async start() {
     if (this.started) return this;
     if (this.stopping) throw new Error("VoiceSession 已停止，不能再次启动");
+    let openingMic = false;
     try {
       this.encoder = this.#newCodec();
 
@@ -269,6 +286,7 @@ export class VoiceSession {
       }
 
       if (this.micEnabled) {
+        openingMic = true;
         const captureOptions = {
           platform: this.platform,
           ffmpeg: this.ffmpeg,
@@ -283,6 +301,7 @@ export class VoiceSession {
           : await createMicrophoneSource(captureOptions);
         await this.capture.start();
       }
+      openingMic = false;
 
       this.unsubscribeVoice = this.client.on("voiceData", (voice) => this.#onVoiceData(voice));
       this.unsubscribeConnected = this.client.on("connected", (event) => {
@@ -306,6 +325,7 @@ export class VoiceSession {
       this.unsubscribeConnected = null;
       this.#stopClock();
       await this.#closeAudio();
+      if (openingMic) error.noMicrophone = true; // listening alone may still work
       throw error;
     }
   }
@@ -331,6 +351,7 @@ export class VoiceSession {
       this.sending = next;
       const old = this.encoder;
       this.encoder = this.#newCodec();
+      if (this.clip) this.encoder.setSignal?.(true);
       try { old.close(); } catch { /* already released */ }
     }
     return true;
@@ -355,9 +376,11 @@ export class VoiceSession {
       this.#logThrottled("mix-error", 2_000, `混音失败: ${safeDisplay(error?.message ?? error, 300)}`);
       return;
     }
-    if (!result.pcm) return;
+    const own = this.#clipFrame("heard"); // we hear our own sounds too
+    const pcm = !own ? result.pcm : result.pcm ? addFrames(result.pcm, withChannels(own, this.playbackChannels)) : withChannels(own, this.playbackChannels);
+    if (!pcm) return;
     try {
-      this.playback.enqueue(result.pcm);
+      this.playback.enqueue(pcm);
       this.stats.mixedFrames += 1;
     } catch (error) {
       this.stats.rxErrors += 1;
@@ -392,6 +415,7 @@ export class VoiceSession {
       this.#stopClock();
     }
     if (kind === "mic") this.inSpeech = false;
+    if (kind === "mic" && this.clip) this.#startClipClock();
     this.#emitError(error);
     if (this.client.status === "connected") {
       this.#syncPresence().catch(() => {});
@@ -419,9 +443,16 @@ export class VoiceSession {
     else this.client.sendVoice(packet, codec);
   }
 
+  /** One frame from the microphone, and of a sound that runs, to the channel. */
   #onPcmFrame(pcm) {
     if (this.stopping) return;
     this.stats.micFrames += 1;
+    const ours = this.#spoken(pcm);
+    if (!this.#sendClip(ours.at(-1) ?? null)) for (const frame of ours) this.#sendFrame(frame);
+  }
+
+  /** The frames of ours that go out now: none while we are silent or muted. */
+  #spoken(pcm) {
     let voiced;
     try {
       // Holding the whisper or talk button sends everything; push-to-talk
@@ -431,16 +462,16 @@ export class VoiceSession {
     } catch (error) {
       this.stats.txErrors += 1;
       this.#logThrottled("vad-error", 2_000, `麦克风 VAD 失败: ${safeDisplay(error?.message ?? error, 300)}`);
-      return;
+      return [];
     }
     if (this.inputMuted || this.client.status !== "connected") {
       this.vadPreroll = [];
       this.vadHangover = 0;
       if (!voiced) {
         this.stats.vadSkipped += 1;
-        this.#sendEndOfSpeech("vad");
+        if (!this.clip) this.#sendEndOfSpeech("vad");
       }
-      return;
+      return [];
     }
     if (voiced) {
       this.vadHangover = this.transmitMode === "ptt" || this.whisper ? 0 : this.vadHangoverFrames;
@@ -450,17 +481,78 @@ export class VoiceSession {
       this.vadHangover -= 1;
     } else {
       this.stats.vadSkipped += 1;
-      this.#sendEndOfSpeech("vad");
+      if (!this.clip) this.#sendEndOfSpeech("vad");
       if (this.vadHangoverFrames > 0 && this.transmitMode !== "ptt") {
         this.vadPreroll.push(Buffer.from(pcm));
         if (this.vadPreroll.length > VAD_PREROLL_FRAMES) this.vadPreroll.shift();
       }
-      return;
+      return [];
     }
     const preroll = this.vadPreroll;
     this.vadPreroll = [];
-    for (const frame of preroll) this.#sendFrame(frame);
-    this.#sendFrame(pcm);
+    return [...preroll, pcm];
+  }
+
+  /* ---------------- sounds for everybody ---------------- */
+
+  /**
+   * Play a sound (16-bit stereo at 48 kHz) to the channel, mixed with our voice.
+   * It also goes out while we are muted or silent; the microphone stays off then.
+   * One at a time: another one takes its place.
+   */
+  async playClip(pcm, { onEnd = () => {} } = {}) {
+    if (!this.started || this.stopping || this.client.status !== "connected") throw new Error("语音没开");
+    this.stopClip();
+    const clip = { pcm, frames: Math.ceil(pcm.length / CLIP_FRAME_BYTES), sent: 0, heard: 0, onEnd, ready: false };
+    this.clip = clip;
+    // The others' clients must know first that we are not muted, or they drop it.
+    if (this.inputMuted) await this.#syncPresence().catch(() => {});
+    if (this.clip !== clip) return;
+    clip.ready = true;
+    this.encoder?.setSignal?.(true);
+    if (!this.capture) this.#startClipClock();
+  }
+
+  stopClip() {
+    const { clip } = this;
+    if (!clip) return;
+    this.clip = null;
+    this.clipClock?.stop();
+    this.clipClock = null;
+    this.encoder?.setSignal?.(false);
+    if (this.inputMuted || !this.capture) this.#sendEndOfSpeech("clip"); // else the voice detection ends it
+    if (this.inputMuted && !this.stopping) this.#syncPresence().catch(() => {});
+    try { clip.onEnd(); } catch { /* consumer callback error */ }
+  }
+
+  #startClipClock() {
+    if (this.clipClock) return;
+    this.clipClock = createIntervalClock();
+    this.clipClock.start(() => { if (!this.stopping) this.#sendClip(null); });
+  }
+
+  /** The next frame of the sound for the channel ("sent") or for ourselves ("heard"), or null. */
+  #clipFrame(way) {
+    const { clip } = this;
+    if (!clip?.ready || clip[way] >= clip.frames) return null;
+    const at = clip[way] * CLIP_FRAME_BYTES;
+    clip[way] += 1;
+    const frame = clip.pcm.subarray(at, at + CLIP_FRAME_BYTES);
+    return frame.length === CLIP_FRAME_BYTES ? frame : Buffer.concat([frame, Buffer.alloc(CLIP_FRAME_BYTES - frame.length)]);
+  }
+
+  /** Sends one frame of the sound together with ours. False when there is none. */
+  #sendClip(ours) {
+    if (!this.clip?.ready) return false;
+    const frame = this.client.status === "connected" ? this.#clipFrame("sent") : null;
+    if (!frame) {
+      this.stopClip();
+      return false;
+    }
+    const channels = this.sending.music ? 2 : 1;
+    const sound = withChannels(frame, channels);
+    this.#sendFrame(ours ? addFrames(withChannels(ours, channels), sound) : sound);
+    return true;
   }
 
   #sendFrame(pcm) {
@@ -666,6 +758,7 @@ export class VoiceSession {
       await this.reconnectTask?.catch(() => {});
       return;
     }
+    this.stopClip();
     this.#sendEndOfSpeech("stop");
     this.stopping = true;
     this.unsubscribeVoice?.();

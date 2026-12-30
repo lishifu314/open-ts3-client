@@ -34,11 +34,11 @@ globalThis.OTS3Share = (m) => {
   else peers.get(m.id)?.hear(m);
 };
 
-/** Android asks first. False: the user said no. `ended` is called when Android stops it. */
-export async function startPhone({ width, height, frameRate, hint }, ended) {
+/** Android asks first. False: the user said no; else { sound }: whether what the phone plays goes along. `ended` is called when Android stops it. */
+export async function startPhone({ width, height, frameRate, hint, sound }, ended) {
   onEnd = ended;
-  const { result } = await ask("start", { width, height, fps: frameRate, still: hint !== "motion" });
-  return result === "started";
+  const { result } = await ask("start", { width, height, fps: frameRate, still: hint !== "motion", sound });
+  return result === "cancelled" ? false : { sound: result === "with-sound" };
 }
 export const stopPhone = () => tell("stop");
 

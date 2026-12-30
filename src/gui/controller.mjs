@@ -37,18 +37,24 @@ import { ChannelLog, ChatStore, isAvatarHash } from "./chat-store.mjs";
 import { imageType, putAvatar, takeAvatar } from "./file-store.mjs";
 import { Pictures } from "./pictures.mjs";
 import { ScreenShare } from "./screen-share.mjs";
+import { SongSite } from "./song-site.mjs";
+import { Player, SoundBox } from "./sounds.mjs";
 import { StickerBox } from "./stickers.mjs";
 import { ACTIONS, OWN_PERMISSIONS, REGULAR_GROUP } from "./ts3-actions.mjs";
-import { explainError } from "./ts3-errors.mjs";
+import { explainError, isRefusal } from "./ts3-errors.mjs";
 import { Updates } from "./updates.mjs";
+import { Alerts } from "./alerts.mjs";
 
 const MAX_LOGS = 200;
 const MAX_NOTICES = 30;
 const SPEAKING_TTL_MS = 900;
 const MAX_AVATAR_BYTES = 2 * 1024 * 1024;
 const MAX_CACHED_AVATARS = 200;
+/** A phone may still be looking for a network when the program opens. */
+const RESUME_WAITS_MS = [0, 2_000, 5_000, 10_000, 20_000, 30_000, 60_000];
+
 /** Parts of the state that are large and change rarely; see getState(). */
-export const STATE_SECTIONS = Object.freeze(["chat", "logs", "conversations", "groups", "update"]);
+export const STATE_SECTIONS = Object.freeze(["chat", "logs", "conversations", "groups", "songs", "update"]);
 
 function emptySnapshot() {
   return { channels: [], clients: [], source: "none", limitations: [] };
@@ -154,9 +160,20 @@ export class GuiController {
     this.avatarFailures = new Set(); // keys already in the log
     this.pictures = new Pictures(this._dataDir("pictures"));
     this.stickers = new StickerBox(this._dataDir("stickers"));
+    this.sounds = new SoundBox(this._dataDir("sounds"));
+    this.player = new Player();
+    this.lacksMicrophone = false; // muted only because no microphone could be opened
+    this.sounding = null; // { key, ms, at } while a sound of the board goes out
     this.placed = new Map(); // file name -> where this server has the sticker
-    this.updates = new Updates({ platform, onChange: () => { this._touch("update"); this._scheduleBroadcast(20); } });
+    this.songSite = new SongSite({
+      onChange: () => { this._touch("songs"); this._scheduleBroadcast(20); },
+      onLog: (line) => this.addLog("info", line),
+    });
+    this.updates = new Updates({ platform, dir: this._dataDir("updates"), onChange: () => { this._touch("update"); this._scheduleBroadcast(20); } });
     this.updates.follow(this.settings.updates);
+    this.alerts = new Alerts(this);
+    this.resuming = false; // on the way back to the last server after the start
+    this.voiceWaits = false; // for the page, which has the microphone
     this.share = null; // ScreenShare of the current connection
     this.signalListeners = new Set();
     this.channelPasswords = new Map(); // channel id -> password that let us in
@@ -175,7 +192,10 @@ export class GuiController {
     };
 
     this.audioBridge = audioBridge ?? new BrowserAudioBridge({
-      onStatus: () => this._scheduleBroadcast(40),
+      onStatus: () => {
+        this._scheduleBroadcast(40);
+        if (this.voiceWaits && this.audioBridge.renderer.connected) { this.voiceWaits = false; this._startVoice(); }
+      },
     });
     this.nativePlayback = nativePlayback; // Android: AudioTrack instead of WebAudio output
     this._configureBridge();
@@ -270,6 +290,7 @@ export class GuiController {
       playbackEnabled: this.voice?.playbackEnabled ?? this.settings.playback,
       inputMuted: this.inputMuted,
       outputMuted: this.outputMuted,
+      sound: this.sounding,
       captureDevice: stats?.captureDevice ?? null,
       playbackBufferedBytes: stats?.playbackBufferedBytes ?? 0,
       stats: stats ? { ...stats } : null,
@@ -345,6 +366,7 @@ export class GuiController {
       logs: () => this.logs.map((entry) => ({ ...entry })),
       conversations: () => this._conversations(),
       groups: () => this._groups(),
+      songs: () => this.songSite.state(),
       update: () => this.updates.found,
     };
     for (const name of STATE_SECTIONS) {
@@ -368,6 +390,7 @@ export class GuiController {
       phase: this.phase,
       connected: this.phase === "connected",
       reconnecting: this.phase === "reconnecting",
+      resuming: this.resuming,
       error: this.error,
       address: this.activeProfile?.address ?? "",
       profile: this.activeProfile ? { ...this.activeProfile } : null,
@@ -514,10 +537,13 @@ export class GuiController {
     if (own && kind !== "server") return;
     const uid = event.invokerUID || this._clientUID(event.invokerID);
     if (kind === "private") {
-      if (uid) this._addPrivate(uid, event.invokerName, { text: event.message });
+      if (!uid) return;
+      this._addPrivate(uid, event.invokerName, { text: event.message });
+      this.alerts.private(uid, safeDisplay(event.invokerName, 80), event.message);
       return;
     }
     this._addMessage({ kind, from: event.invokerName, uid, text: event.message });
+    if (kind === "channel") this.alerts.channel(safeDisplay(event.invokerName, 80), uid, event.message);
   }
 
   _clientUID(clientID) {
@@ -854,7 +880,7 @@ export class GuiController {
   /* identity, connection, snapshot                                      */
   /* ------------------------------------------------------------------ */
 
-  async connect(profileInput, { save = true, settings: settingsPatch = null, autoVoice = null } = {}) {
+  async connect(profileInput, { save = true, settings: settingsPatch = null, autoVoice = null, muted = false, deaf = false } = {}) {
     if (!profileInput || typeof profileInput !== "object") throw new Error("缺少连接参数");
     if (this.phase !== "disconnected") await this.disconnect();
 
@@ -877,8 +903,9 @@ export class GuiController {
     this.error = null;
     this.voiceError = null;
     this.voiceStarting = false;
-    this.inputMuted = false;
-    this.outputMuted = false;
+    this.voiceWaits = false;
+    this.inputMuted = muted;
+    this.outputMuted = deaf;
     this.logs = [];
     this.logSeq = 0;
     this._touch("logs");
@@ -933,8 +960,9 @@ export class GuiController {
         this.addLog("info", `已创建新的本地身份文件：${identityInfo.identityFile}`);
       }
 
-      const shouldVoice = autoVoice === null || autoVoice === undefined ? this.settings.autoVoice : Boolean(autoVoice);
-      if (shouldVoice) await this._startVoice();
+      await this._goBack(profile);
+      if (this.client !== client || this.generation !== generation) return { ok: true, cancelled: true };
+      await this._openVoice(autoVoice ?? this.settings.autoVoice);
       this._emitNow();
       return { ok: true };
     } catch (error) {
@@ -947,6 +975,7 @@ export class GuiController {
       if (client) await client.disconnect({ reasonMessage: "connect failed" }).catch(() => {});
       this.snapshot = emptySnapshot();
       this.snapshotSource = "none";
+      this.songSite.close();
       this.phase = "disconnected";
       this.error = message;
       this.addLog("error", `连接失败：${message}`);
@@ -978,6 +1007,7 @@ export class GuiController {
     this._saveChats();
     this._forgetSession();
     this.notices = kicks; // still worth showing on the sign-in page
+    this.songSite.close();
   }
 
   /** After every (re)connect: see the people in all channels, and what we may do. */
@@ -987,6 +1017,16 @@ export class GuiController {
     if (this.away) updateClient(client, { isAway: true, awayMessage: this.away.message }).catch(() => {});
     this._refreshOwnPermissions();
     this._applyContacts();
+    this._followSongs();
+  }
+
+  /** What the bot plays, from the song-request site, while we are on a server. */
+  _followSongs() {
+    this.songSite.open(this.client && this.settings.songBar ? this._songSiteUrl() : "");
+  }
+
+  _songSiteUrl() {
+    return this.settings.musicUrl;
   }
 
   _attachClientEvents(client) {
@@ -1022,6 +1062,7 @@ export class GuiController {
         const channel = this._channelName(event.targetChannelID);
         if (Number(event.clientID) === Number(client.clientID)) {
           this.addLog("info", `你已加入频道：${channel}`);
+          this._rememberPlace(event.targetChannelID);
         } else {
           this.addLog("info", `${this._clientName(event.clientID)} 加入了频道：${channel}`);
         }
@@ -1044,6 +1085,7 @@ export class GuiController {
       this.addLog("poke", `${event.invokerName} 戳了你${event.message ? `：${event.message}` : ""}`);
       this._notice("poke", event.invokerName, event.message, event.invokerUID);
       this._addPrivate(event.invokerUID, event.invokerName, { text: event.message, kind: "poke" });
+      this.alerts.poke(event.invokerUID, safeDisplay(event.invokerName, 80), event.message);
     });
     add("connected", (event) => {
       if (!event?.reconnected) return;
@@ -1152,6 +1194,7 @@ export class GuiController {
   async _onClientDisconnected(client, event) {
     if (client !== this.client) return;
     if (event?.willReconnect) {
+      if (this.phase === "connected") this.alerts.lost();
       this.phase = "reconnecting";
       const detail = event.error ? `：${errorText(event.error, 240)}` : "";
       this.addLog("warn", `连接中断，正在自动重连${detail}`);
@@ -1177,9 +1220,66 @@ export class GuiController {
     this._emitNow();
   }
 
+  /**
+   * Right after the start: back to the last server and channel, without a
+   * question. Without a network it tries again for a while, until the person
+   * does something.
+   */
+  async resume({ waits = RESUME_WAITS_MS } = {}) {
+    const profile = this.profiles.find((item) => item.id === this.lastProfileId);
+    if (!this.settings.autoConnect || !profile || this.phase !== "disconnected") return false;
+    const { voice, muted, deaf } = this.store.data.last;
+    this.resuming = true;
+    let mine = this.generation;
+    try {
+      for (const wait of waits) {
+        if (wait) await new Promise((done) => { setTimeout(done, wait).unref?.(); });
+        if (this.generation !== mine || this.phase !== "disconnected") return false;
+        mine += 1; // connect() counts one up
+        try {
+          await this.connect(profile, { autoVoice: voice, muted, deaf });
+          return this.phase === "connected";
+        } catch (error) { if (isRefusal(error)) return false; } // else once more in a moment; the page shows why
+      }
+      return false;
+    } finally {
+      this.resuming = false;
+      this._emitNow();
+    }
+  }
+
+  /** To the channel where we were last time. A default channel of the profile comes first. */
+  async _goBack(profile) {
+    const { profileID, channelID, channel, password } = this.store.data.last;
+    if (profileID !== profile.id) this._rememberPlace(this.client?.channelID);
+    if (profile.defaultChannel || profileID !== profile.id) return;
+    const list = this.snapshot.channels;
+    const found = list.find((item) => Number(item.id) === channelID && item.name === channel) ?? list.find((item) => item.name === channel) ?? list.find((item) => Number(item.id) === channelID);
+    if (!found || Number(found.id) === Number(this.client?.channelID)) return;
+    try {
+      await this.joinChannel(found.id, password || profile.channelPassword || "");
+    } catch (error) {
+      this.addLog("warn", `没能回到上次的频道 ${channel}：${errorText(error, 200)}`);
+    }
+  }
+
+  /** After connecting. Right after the start the page, which has the microphone, is not there yet: then once it is. */
+  async _openVoice(wanted) {
+    this.voiceWaits = Boolean(wanted) && this.resuming && this.settings.audioBackend === "browser" && !this.audioBridge.renderer.connected;
+    if (wanted && !this.voiceWaits) await this._startVoice();
+  }
+
+  _rememberPlace(channelID) {
+    const id = Number(channelID);
+    const channel = this.snapshot.channels.find((item) => Number(item.id) === id);
+    if (!this.activeProfile?.id || !channel) return;
+    this.store.remember({ profileID: this.activeProfile.id, channelID: id, channel: channel.name, password: this.channelPasswords.get(id) ?? "" });
+  }
+
   async disconnect() {
     const client = this.client;
     const generation = ++this.generation;
+    this.voiceWaits = false;
     clearTimeout(this.refreshTimer);
     this.refreshTimer = null;
     if (!client && this.phase === "disconnected") return { ok: true };
@@ -1238,6 +1338,7 @@ export class GuiController {
       throw explainError(error);
     }
     if (secret) this.channelPasswords.set(channelID, secret);
+    this._rememberPlace(channelID);
     this.addLog("info", `正在加入频道：${channel.name}`);
     this._scheduleSnapshotRefresh(80);
     this._scheduleBroadcast(0);
@@ -1285,10 +1386,10 @@ export class GuiController {
     stringField(payload, "muteKey", next, 40);
     stringField(payload, "globalMuteKey", next, 60);
     // Checked by normalizeAppSettings: what does not fit becomes the default.
-    for (const key of ["snow", "snowColor", "backColor", "accentColor", "uiScale", "soundVolume", "overlay", "overlayCorner", "shareQuality", "stunServers", "turnServer", "turnUser", "turnPassword"]) {
+    for (const key of ["channelNotices", "songStrip", "voiceStrip", "snow", "snowColor", "backColor", "accentColor", "uiScale", "soundVolume", "overlay", "overlayCorner", "lyrics", "soundGain", "soundKeys", "shareQuality", "stunServers", "turnServer", "turnUser", "turnPassword"]) {
       if (Object.hasOwn(payload, key)) next[key] = payload[key];
     }
-    for (const key of ["snowfall", "sounds", "notify", "showPictures", "closeToTray", "updates"]) booleanField(payload, key, next);
+    for (const key of ["snowfall", "sounds", "notify", "showPictures", "closeToTray", "songBar", "updates", "autoConnect"]) booleanField(payload, key, next);
     if (Object.hasOwn(payload, "transmitMode")) {
       if (!TRANSMIT_MODES.includes(payload.transmitMode)) throw new Error("未知的说话方式");
       next.transmitMode = payload.transmitMode;
@@ -1381,8 +1482,10 @@ export class GuiController {
     this.voice?.setTransmitMode?.(this.settings.transmitMode);
     this._followChannel();
     if (before.saveChats !== this.settings.saveChats && this.client) this._changeChatSaving();
+    if (before.songBar !== this.settings.songBar) this._followSongs();
     if (before.updates !== this.settings.updates) this.updates.follow(this.settings.updates);
     const restart = this._needsVoiceRestart(before, this.settings);
+    if (enabled !== undefined) { this.store.remember({ voice: enabled }); this.voiceWaits = false; }
 
     if (enabled === false) {
       await this._stopVoice({ silent: true });
@@ -1446,8 +1549,8 @@ export class GuiController {
     try {
       const browser = this.settings.audioBackend === "browser";
       this._followChannel(); // the microphone opens in mono or stereo
-      const session = await startVoiceSession(client, {
-        mic: this.settings.mic,
+      const open = (mic) => startVoiceSession(client, {
+        mic,
         playback: this.settings.playback,
         inputFormat: this.settings.inputFormat || undefined,
         inputDevice: this.settings.inputDevice || undefined,
@@ -1471,12 +1574,28 @@ export class GuiController {
         },
         onActivity: (activity) => this._handleVoiceActivity(activity),
       });
+      let lack = "";
+      let session = await open(this.settings.mic).catch((error) => {
+        if (!error.noMicrophone || !this.settings.playback || client !== this.client || this.phase !== "connected") throw error;
+        lack = errorText(error, 300).replace(/^界面麦克风启动失败: /, "");
+        return null;
+      });
+      session ??= await open(false); // no microphone: at least hear the others
       if (client !== this.client || this.phase !== "connected" || this.generation === 0) {
         await session.stop().catch(() => {});
         return;
       }
       this.voice = session;
       this.voiceStarting = false;
+      if (lack) {
+        this.lacksMicrophone ||= !this.inputMuted; // muted by us, not by the person
+        this.inputMuted = true;
+        this.voiceError = `麦克风打不开，现在只能听（${lack}）`;
+        this.addLog("warn", `${this.voiceError}。弄好以后点一下麦克风就能说话。`);
+      } else if (this.lacksMicrophone) {
+        this.lacksMicrophone = false;
+        this.inputMuted = false;
+      }
       this._followChannel(); // in case we moved meanwhile
       this._applyContacts();
       try {
@@ -1527,11 +1646,14 @@ export class GuiController {
       const tasks = [];
       if (Object.hasOwn(payload, "input")) {
         this.inputMuted = payload.input;
+        this.store.remember({ muted: payload.input });
+        this.lacksMicrophone = false;
         if (payload.input) this.whisper = null;
         if (session) tasks.push(session.setInputMuted(payload.input));
       }
       if (Object.hasOwn(payload, "output")) {
         this.outputMuted = payload.output;
+        this.store.remember({ deaf: payload.output });
         if (session) tasks.push(session.setOutputMuted(payload.output));
       }
       if (this.inputMuted) this.speaking.delete(Number(this.client?.clientID));
@@ -1542,6 +1664,8 @@ export class GuiController {
         this.voiceError = `同步静音状态失败：${errorText(failed.reason, 300)}`;
         this.addLog("warn", this.voiceError);
       }
+      // We could only listen so far: is there a microphone now?
+      if (payload.input === false && session && !session.micEnabled && this.settings.mic) await this._startVoiceNow({ silent: true });
       this._emitNow();
     });
     return { inputMuted: this.inputMuted, outputMuted: this.outputMuted };
@@ -1551,6 +1675,7 @@ export class GuiController {
   setMusicUrl(value) {
     const musicUrl = normalizeMusicUrl(value);
     this.settings = this.store.updateSettings({ ...this.settings, musicUrl });
+    this._followSongs();
     this._emitNow();
     return musicUrl;
   }
@@ -1569,6 +1694,7 @@ export class GuiController {
     clearTimeout(this.refreshTimer);
     this.refreshTimer = null;
     clearTimeout(this.permissionTimer);
+    this.songSite.close();
     this.updates.follow(false);
     await this.disconnect().catch(() => {});
     this._saveChats();
