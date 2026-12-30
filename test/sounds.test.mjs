@@ -9,7 +9,7 @@ import { SoundBox, describe, fileName, levelled, makeSound } from "../src/gui/so
 import { decodeOgg, encodeOgg } from "../src/opus/ogg.mjs";
 import { OpusDecoder } from "../src/opus/opus.mjs";
 import { VoiceSession } from "../src/voice-client.mjs";
-import { StandIn, connectTo } from "../scripts/stand-in.mjs";
+import { StandIn, connectTo, tidy } from "../scripts/stand-in.mjs";
 import { SOUNDS } from "../gui/ui/sound-names.js";
 
 const tone = (seconds, { channels = 2, f = 440, level = 0.3 } = {}) => {
@@ -139,7 +139,7 @@ test("another sound takes its place, and it can be stopped", async (t) => {
 
 test("the box on this device", (t) => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "ots3-sounds-"));
-  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  t.after(() => tidy(dir));
   const box = new SoundBox(path.join(dir, "sounds"));
   assert.deepEqual(box.list(), []);
   const { file, data } = makeSound(tone(0.3), 2, { sign: "🎉", name: "耶" });
@@ -161,10 +161,11 @@ for (const ts6 of [true, false]) test(`the collection of a TeamSpeak ${ts6 ? 6 :
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "ots3-shared-sounds-"));
   const real = globalThis.fetch;
   globalThis.fetch = (url, init) => (String(url).startsWith("http://127.0.0.1") ? real(url, init) : server.fetch(url, init));
-  t.after(async () => { globalThis.fetch = real; await server.close?.(); fs.rmSync(dir, { recursive: true, force: true }); });
+  const all = [];
+  t.after(async () => { globalThis.fetch = real; for (const c of all) await c.close(); await server.close(); await tidy(dir); });
   const join = async (nickname) => {
     const c = new GuiController({ store: new AppStore(path.join(dir, nickname, "config.json")), loadAudio: false, appVersion: "test", platform: "test" });
-    t.after(() => c.close());
+    all.push(c);
     await connectTo(server).call(c, { nickname, address: "stand.in" });
     return c;
   };

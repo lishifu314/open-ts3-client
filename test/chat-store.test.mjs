@@ -8,13 +8,13 @@ import test from "node:test";
 import { GuiController } from "../src/gui/controller.mjs";
 import { ChannelLog } from "../src/gui/chat-store.mjs";
 import { AppStore } from "../src/gui/store.mjs";
-import { StandIn, connectTo } from "../scripts/stand-in.mjs";
+import { StandIn, connectTo, tidy } from "../scripts/stand-in.mjs";
 
 const HASH = "0123456789abcdef0123456789abcdef";
 
 function temp(t) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "ots3-chat-"));
-  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  t.after(() => tidy(dir));
   return dir;
 }
 

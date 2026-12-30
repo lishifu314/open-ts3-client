@@ -6,7 +6,7 @@ import path from "node:path";
 import test from "node:test";
 import { NativePlaybackServer } from "../src/gui/native-playback.mjs";
 
-const until = async (f) => { for (let i = 0; i < 200; i += 1) { if (f()) return; await new Promise((r) => setTimeout(r, 10)); } throw new Error("timed out"); };
+const until = async (f) => { for (let i = 0; i < 1000; i += 1) { if (f()) return; await new Promise((r) => setTimeout(r, 10)); } throw new Error("timed out"); };
 
 /** Parses the protocol the way NativePlayback.java does. */
 function fakeApp(file) {

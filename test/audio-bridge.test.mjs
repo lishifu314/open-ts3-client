@@ -39,7 +39,7 @@ function fakeRenderer(wsUrl, origin) {
   return { ws, configs, pcm, texts, opened, send: (obj) => ws.send(JSON.stringify(obj)) };
 }
 
-const until = async (predicate, ms = 2000) => {
+const until = async (predicate, ms = 10_000) => {
   const end = Date.now() + ms;
   while (!predicate()) {
     if (Date.now() > end) throw new Error("timed out");

@@ -12,7 +12,7 @@ import { GuiController } from "../src/gui/controller.mjs";
 import { OpusDecoder } from "../src/opus/opus.mjs";
 import { AppStore, normalizeAppSettings } from "../src/gui/store.mjs";
 import { MAX_TS3_VOICE_FRAME_BYTES, OpusVoiceCodec, startVoiceSession } from "../src/voice-client.mjs";
-import { StandIn, connectTo } from "../scripts/stand-in.mjs";
+import { StandIn, connectTo, tidy } from "../scripts/stand-in.mjs";
 import { bandwidth, bitsOf } from "../gui/ui/codec.js";
 
 const RATE = 48_000;
@@ -113,7 +113,7 @@ test("the controller follows the channel: moving, and somebody changing it", asy
   server.channels.set(2n, { id: 2n, parentID: 0n, order: 1n, name: "听歌", codec: Codec.OpusMusic, codecQuality: 10 });
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "ots3-codec-"));
   const c = new GuiController({ store: new AppStore(path.join(dir, "a.json")), loadAudio: false, appVersion: "test", platform: "test" });
-  t.after(async () => { await c.close(); await server.close(); fs.rmSync(dir, { recursive: true, force: true }); });
+  t.after(async () => { await c.close(); await server.close(); await tidy(dir); });
   c.connect = connectTo(server);
   await c.connect({ nickname: "a", address: "stand.in" });
   const set = [];

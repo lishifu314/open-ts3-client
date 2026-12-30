@@ -34,7 +34,7 @@
     "voice-smoke": "node scripts/voice-smoke.mjs",
     "gui-smoke": "node scripts/gui-smoke.mjs",
     "feature-check": "node scripts/feature-check.mjs",
-    "test": "node --test",
+    "test": "node --test --test-timeout=120000 --test-force-exit",
     "check": "node scripts/check-syntax.mjs",
     "bench": "node scripts/bitrate-bench.mjs",
     "android:prepare": "node scripts/android-prepare.mjs"

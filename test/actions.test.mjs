@@ -239,9 +239,11 @@ test("avatars: only real images, by content", () => {
   assert.equal(imageType(Buffer.from("<svg onload=alert(1)>")), null);
 });
 
-test("HTTP: actions work, other web pages are refused, state events are deltas", async () => {
+test("HTTP: actions work, other web pages are refused, state events are deltas", async (run) => {
   const t = setup();
   const server = await createGuiServer({ controller: t.controller, port: 0 });
+  const abort = new AbortController();
+  run.after(async () => { abort.abort(); await server.close(); await t.close(); });
   const post = (headers) => fetch(`${server.url}/api/action/kick`, { method: "POST", headers, body: JSON.stringify({ clientID: 2 }) });
   assert.equal((await post({})).status, 200);
   assert.equal((await post({ Origin: server.url })).status, 200);
@@ -249,30 +251,33 @@ test("HTTP: actions work, other web pages are refused, state events are deltas",
   assert.equal((await post({ Origin: "https://evil.example" })).status, 403);
   assert.equal(t.sent.length, 0);
 
-  const abort = new AbortController();
   const events = await fetch(`${server.url}/api/events`, { signal: abort.signal });
   const reader = events.body.pipeThrough(new TextDecoderStream()).getReader();
   let buffer = "";
-  const next = async () => {
+  /** The next state that has what we look for: what happened before may come first. */
+  const next = async (wanted) => {
     for (;;) {
       const m = /event: state\ndata: (.*)\n\n/.exec(buffer);
-      if (m) { buffer = buffer.slice(m.index + m[0].length); return JSON.parse(m[1]); }
-      buffer += (await reader.read()).value;
+      if (!m) {
+        const { done, value } = await reader.read();
+        assert.ok(!done, "the feed ended");
+        buffer += value;
+        continue;
+      }
+      buffer = buffer.slice(m.index + m[0].length);
+      const state = JSON.parse(m[1]);
+      if (wanted(state)) return state;
     }
   };
-  const first = await next();
+  const first = await next((s) => s.chat);
   assert.ok(first.chat && first.groups && first.conversations && first.logs);
   t.controller._handleVoiceActivity({ clientID: 2 });
-  const second = await next();
+  const second = await next((s) => s.speaking?.length);
   assert.deepEqual(second.speaking, [2]);
   assert.equal("chat" in second, false, "unchanged sections are left out");
   t.controller._addMessage({ kind: "channel", from: "xuehua", fromID: 2, text: "嗨" });
-  const third = await next();
+  const third = await next((s) => s.chat);
   assert.equal(third.chat.length, 1);
-  abort.abort();
-  await reader.cancel().catch(() => {});
-  await server.close();
-  await t.close();
 });
 
 test("every action refuses to run without a connection instead of crashing", async () => {

@@ -11,12 +11,12 @@ import { createGuiServer } from "../src/gui/gui-server.mjs";
 import { Pictures } from "../src/gui/pictures.mjs";
 import { AppStore } from "../src/gui/store.mjs";
 import { StickerBox } from "../src/gui/stickers.mjs";
-import { StandIn, connectTo } from "../scripts/stand-in.mjs";
+import { StandIn, connectTo, tidy, until } from "../scripts/stand-in.mjs";
 
 const PNG = (n) => Buffer.concat([Buffer.from("\x89PNG\r\n\x1a\n", "latin1"), Buffer.alloc(40, n)]);
 const temp = (t) => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "ots3-stickers-"));
-  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  t.after(() => tidy(dir));
   return dir;
 };
 
@@ -27,7 +27,7 @@ async function two(t, options) {
   server.channels.set(2n, { id: 2n, parentID: 0n, order: 1n, name: "听歌", isPermanent: true });
   const real = globalThis.fetch;
   globalThis.fetch = (url, init) => (String(url).startsWith("http://127.0.0.1") ? real(url, init) : server.fetch(url, init));
-  const dir = temp(t);
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "ots3-stickers-"));
   const clients = [];
   for (const nickname of ["a", "b"]) {
     const c = new GuiController({ store: new AppStore(path.join(dir, nickname, "config.json")), loadAudio: false, appVersion: "test", platform: "test" });
@@ -39,6 +39,7 @@ async function two(t, options) {
     globalThis.fetch = real;
     for (const c of clients) await c.close();
     await server.close();
+    await tidy(dir);
   });
   return { server, a: clients[0], b: clients[1] };
 }
@@ -131,7 +132,8 @@ test("pictures: one download for all who ask, kept by version, dropped when nobo
   const [x, y] = await Promise.all([ask("1"), ask("1")]);
   assert.deepEqual([x, y], [PNG(1), PNG(1)]);
   assert.equal(seen.filter((c) => c === "ftinitdownload").length, 1);
-  await new Promise((resolve) => { setTimeout(resolve, 60); });
+  const kept = () => (fs.existsSync(a.pictures.dir) ? fs.readdirSync(a.pictures.dir).filter((name) => !name.endsWith(".tmp")) : []);
+  await until(() => kept().length === 1, "kept on the disk");
   assert.deepEqual(await new Pictures(a.pictures.dir).get(a.client, { channelID: 1, file: "/a.png", version: "1" }), PNG(1), "from the disk after a restart");
   assert.equal(seen.filter((c) => c === "ftinitdownload").length, 1);
   server.files.set("1 /a.png", PNG(2));
@@ -154,11 +156,10 @@ test("the kept pictures stay under their limit, the longest unused go first", as
   for (const n of [1, 2, 3, 4, 5, 6]) {
     server.files.set(`1 /${n}.png`, PNG(n));
     await pictures.get(a.client, { channelID: 1, file: `/${n}.png`, version: "1" });
-    await new Promise((resolve) => { setTimeout(resolve, 25); });
   }
-  const sizes = fs.readdirSync(dir).map((name) => fs.statSync(path.join(dir, name)).size);
-  assert.ok(sizes.reduce((x, y) => x + y, 0) <= 200, sizes.join(" "));
-  assert.ok(sizes.length >= 2);
+  const sizes = () => fs.readdirSync(dir).map((name) => fs.statSync(path.join(dir, name), { throwIfNoEntry: false })?.size ?? 0);
+  await until(() => sizes().reduce((x, y) => x + y, 0) <= 200, "under the limit");
+  assert.ok(sizes().length >= 2);
 });
 
 test("HTTP: stickers in and out, pictures shown by what they are", async (t) => {

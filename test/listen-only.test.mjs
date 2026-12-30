@@ -5,14 +5,14 @@ import path from "node:path";
 import test from "node:test";
 import { GuiController } from "../src/gui/controller.mjs";
 import { AppStore } from "../src/gui/store.mjs";
-import { StandIn, connectTo } from "../scripts/stand-in.mjs";
+import { StandIn, connectTo, tidy } from "../scripts/stand-in.mjs";
 
 test("without a microphone one still hears the others, and talks as soon as there is one", async (t) => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "ots3-listen-"));
   const server = new StandIn();
   await server.listen();
   const c = new GuiController({ store: new AppStore(path.join(dir, "c.json")), loadAudio: false, appVersion: "test", platform: "test" });
-  t.after(async () => { await c.close(); server.close?.(); fs.rmSync(dir, { recursive: true, force: true }); });
+  t.after(async () => { await c.close(); await server.close(); await tidy(dir); });
   let there = false;
   c.audioBridge.createCapture = async () => ({ start: async () => { if (!there) throw new Error("界面麦克风启动失败: 没有找到麦克风"); }, stop: async () => {} });
   c.audioBridge.createPlayback = () => ({ start: async () => {}, enqueue() {}, stop: async () => {}, setVolume() {}, bufferedBytes: 0 });

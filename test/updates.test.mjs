@@ -5,6 +5,7 @@ import os from "node:os";
 import path from "node:path";
 import test from "node:test";
 import { notesOf } from "../scripts/release-notes.mjs";
+import { tidy, until } from "../scripts/stand-in.mjs";
 import { Updates, isNewer, readPackage, repositoryOf } from "../src/gui/updates.mjs";
 
 test("versions are compared number by number", () => {
@@ -59,7 +60,7 @@ test("finds the file for this device, says it once, and forgets it when it is go
 test("fetches the file, goes on after a break, and keeps nothing that is broken", async (t) => {
   const real = globalThis.fetch;
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "ots3-updates-"));
-  t.after(() => { globalThis.fetch = real; fs.rmSync(dir, { recursive: true, force: true }); });
+  t.after(() => { globalThis.fetch = real; return tidy(dir); });
   const data = Buffer.from(Array.from({ length: 300_000 }, (_, i) => (i * 7) % 251));
   let digest = createHash("sha256").update(data).digest("hex");
   const url = "https://github.com/a/b/releases/download/v9.0.0/x-android.apk";
@@ -72,10 +73,17 @@ test("fetches the file, goes on after a break, and keeps nothing that is broken"
     const rest = data.subarray(from);
     const broken = breaks > 0;
     breaks -= 1;
-    return new Response(new ReadableStream({ start(c) { c.enqueue(new Uint8Array(rest.subarray(0, 100_000))); if (broken) return void setTimeout(() => c.error(new Error("gone")), 20); c.enqueue(new Uint8Array(rest.subarray(100_000))); c.close(); } }), { status: from ? 206 : 200 });
+    return new Response(new ReadableStream({
+      start(c) { c.enqueue(new Uint8Array(rest.subarray(0, 100_000))); },
+      pull(c) { // the first part has been taken
+        if (broken) return c.error(new Error("gone"));
+        c.enqueue(new Uint8Array(rest.subarray(100_000)));
+        c.close();
+      },
+    }), { status: from ? 206 : 200 });
   };
   const make = () => new Updates({ pkg: { version: "0.6.2", repository: "https://github.com/a/b" }, platform: "android", dir });
-  const wait = async (u, phase) => { for (let i = 0; i < 400 && u.found.file?.phase !== phase; i += 1) await new Promise((r) => { setTimeout(r, 20); }); assert.equal(u.found.file?.phase, phase); };
+  const wait = (u, phase) => until(() => u.found.file?.phase === phase, phase);
   const phone = make();
   await phone.check();
   assert.equal(phone.ready, "");

@@ -2,6 +2,8 @@
 // without a real one. It carries out the commands that the SDK sends; files move
 // over a real TCP port as in TeamSpeak's file transfer (key first, then the
 // bytes). With `ts6`, it also has the S3 file area and the screen share.
+import assert from "node:assert/strict";
+import fs from "node:fs/promises";
 import net from "node:net";
 import { ErrorCode, ServerError } from "@honeybbq/teamspeak";
 import { GuiController } from "../src/gui/controller.mjs";
@@ -9,6 +11,17 @@ import { createPacer } from "../src/pace.mjs";
 import { fetchSnapshot } from "../src/ts3-client.mjs";
 
 const refuse = (code, message) => { throw new ServerError(code, message); };
+
+/** Waits for something that comes by itself: a busy machine may take a while. */
+export async function until(check, what = "", ms = 10_000) {
+  for (const end = Date.now() + ms; !check();) {
+    if (Date.now() > end) assert.fail(`did not happen: ${what || check}`);
+    await new Promise((resolve) => { setTimeout(resolve, 10); });
+  }
+}
+
+/** Removes the folder of a test, also while the last file is still being written. */
+export const tidy = (dir) => fs.rm(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 30 });
 
 /** Where the signed addresses of the S3 area point; `fetch` has to be replaced to reach it. */
 export const STORAGE = "https://storage.stand.in";

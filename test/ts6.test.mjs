@@ -8,12 +8,14 @@ import test from "node:test";
 import { GuiController } from "../src/gui/controller.mjs";
 import { folderView } from "../src/gui/file-store.mjs";
 import { AppStore } from "../src/gui/store.mjs";
-import { StandIn, connectTo } from "../scripts/stand-in.mjs";
+import { StandIn, connectTo, tidy, until } from "../scripts/stand-in.mjs";
 import { hslHex, onWhite, toHsl, underText } from "../gui/ui/color.js";
 import { addressKinds, describeWith, iceServers, isStrict, whyNot, wireSize } from "../gui/ui/ice.js";
 import { MAX_COMMAND_LINE_BYTES } from "../node_modules/@honeybbq/teamspeak/dist/stream/wire.js";
 
-const soon = () => new Promise((resolve) => { setTimeout(resolve, 20); });
+/** The first message of this type that has come since. */
+const heard = async (who, type, from = 0) => { const find = () => who.signals.slice(from).find((m) => m.type === type); await until(find, type); return find(); };
+const shared = async (who) => { await until(() => who.getState().streams.list.length, "a share is seen"); return who.getState().streams.list[0]; };
 
 async function two(t, options = { ts6: true }) {
   const server = new StandIn(options);
@@ -31,7 +33,7 @@ async function two(t, options = { ts6: true }) {
   t.after(async () => {
     for (const c of clients) await c.close();
     await server.close();
-    fs.rmSync(dir, { recursive: true, force: true });
+    await tidy(dir);
   });
   return { server, a: clients[0], b: clients[1] };
 }
@@ -48,34 +50,28 @@ test("screen share: request, offer, answer, candidates, end", async (t) => {
   const { a, b } = await two(t);
   assert.equal(a.getState().streams.supported, true);
   await a.action("share-start", { name: "屏幕", audio: true, source: "screen" });
-  await soon();
-  const [stream] = b.getState().streams.list;
+  const stream = await shared(b);
   assert.equal(stream.name, "屏幕");
   const watching = b.action("share-watch", { stream: stream.id });
-  await soon();
-  const request = a.signals.find((m) => m.type === "request");
+  const request = await heard(a, "request");
   assert.equal(request.auto, true, "someone in the same channel may watch at once");
   await a.action("share-accept", { viewer: request.viewer, offer: "v=0 offer" });
   assert.equal((await watching).offer, "v=0 offer");
   await b.action("share-answer", { stream: stream.id, answer: "v=0 answer" });
   await b.action("share-candidate", { stream: stream.id, candidate: { candidate: "candidate:1 1 udp 1 10.0.0.1 1 typ host", sdpMid: "0", sdpMLineIndex: 0 } });
-  await soon();
-  assert.equal(a.signals.find((m) => m.type === "answer").sdp, "v=0 answer");
-  assert.equal(a.signals.find((m) => m.type === "candidate").viewer, request.viewer);
+  assert.equal((await heard(a, "answer")).sdp, "v=0 answer");
+  assert.equal((await heard(a, "candidate")).viewer, request.viewer);
   assert.deepEqual(a.getState().streams.mine.viewers, [request.viewer]);
   await a.action("share-stop");
-  await soon();
-  assert.ok(b.signals.some((m) => m.type === "watch-ended"));
-  assert.deepEqual(b.getState().streams.list, []);
+  await heard(b, "watch-ended");
+  await until(() => b.getState().streams.list.length === 0);
 });
 
 test("screen share: asked first, and refused", async (t) => {
   const { a, b } = await two(t);
   await a.action("share-start", { name: "x", audio: false, source: "window", ask: true });
-  await soon();
-  const watching = assert.rejects(b.action("share-watch", { stream: b.getState().streams.list[0].id }), /没有同意/);
-  await soon();
-  const request = a.signals.find((m) => m.type === "request");
+  const watching = assert.rejects(b.action("share-watch", { stream: (await shared(b)).id }), /没有同意/);
+  const request = await heard(a, "request");
   assert.equal(request.auto, false);
   assert.deepEqual(a.getState().streams.mine.waiting, [request.viewer]);
   await a.action("share-deny", { viewer: request.viewer });
@@ -92,7 +88,7 @@ test("a TeamSpeak 3 server offers no screen share", async (t) => {
 test("the own channel message is shown once, though the server sends it back", async (t) => {
   const { a, b } = await two(t);
   await a.sendMessage("你好");
-  await soon();
+  await until(() => b.getState().chat.some((m) => m.kind === "channel"));
   assert.deepEqual(a.getState().chat.filter((m) => m.kind === "channel").map((m) => [m.text, m.self]), [["你好", true]]);
   assert.deepEqual(b.getState().chat.filter((m) => m.kind === "channel").map((m) => [m.text, m.self]), [["你好", false]]);
 });
@@ -131,7 +127,7 @@ test("an admin sees avatars and who is muted, though the server's list has neith
       const { hash } = await b.setAvatar(png);
       server.people.get(b.client.clientID).isInputMuted = true;
       server.changed();
-      await new Promise((resolve) => { setTimeout(resolve, 300); });
+      await until(() => { const him = a.getState().clients.find((c) => c.nickname === "b"); return him?.avatar === hash && him.isInputMuted; }, "the list is read again");
       assert.equal(a.getState().source, "query");
       const seen = a.getState().clients.find((c) => c.nickname === "b");
       assert.equal(seen.avatar, hash);
@@ -148,29 +144,23 @@ test("an admin sees avatars and who is muted, though the server's list has neith
 test("commands refused as flooding go again: none is lost", async (t) => {
   const { server, a, b } = await two(t, { ts6: true, flood: { limit: 10, perSecond: 40 } });
   await a.action("share-start", { name: "x" });
-  await soon();
-  const [stream] = b.getState().streams.list;
+  const stream = await shared(b);
   const watching = b.action("share-watch", { stream: stream.id });
-  await soon();
-  await a.action("share-accept", { viewer: a.signals.find((m) => m.type === "request").viewer, offer: "v=0" });
+  await a.action("share-accept", { viewer: (await heard(a, "request")).viewer, offer: "v=0" });
   await watching;
   await Promise.all(Array.from({ length: 40 }, (_, i) => b.action("share-candidate", { stream: stream.id, candidate: { candidate: `candidate:${i} 1 udp 1 10.0.0.${i} 1 typ host`, sdpMid: "0", sdpMLineIndex: 0 } })));
-  await soon();
+  await until(() => a.signals.filter((m) => m.type === "candidate").length === 40);
   assert.ok(server.refused > 0, "the server did refuse some");
-  assert.equal(a.signals.filter((m) => m.type === "candidate").length, 40);
 });
 
 test("a viewer whose connection failed can ask again, also when his leaving was lost", async (t) => {
   const { server, a, b } = await two(t);
   await a.action("share-start", { name: "x" });
-  await soon();
-  const [stream] = b.getState().streams.list;
+  const stream = await shared(b);
   const watch = async () => {
     const before = a.signals.length;
     const watching = b.action("share-watch", { stream: stream.id });
-    await soon();
-    const request = a.signals.slice(before).find((m) => m.type === "request");
-    assert.ok(request, "the sharer hears of it");
+    const request = await heard(a, "request", before);
     await a.action("share-accept", { viewer: request.viewer, offer: "v=0" });
     await watching;
     return request.viewer;
@@ -188,13 +178,12 @@ test("a viewer whose connection failed can ask again, also when his leaving was 
 test("who comes later learns of a running share, also when the first question was lost", async (t) => {
   const { server, a, b } = await two(t);
   await a.action("share-start", { name: "x" });
-  await soon();
+  await shared(b);
   b._attachShare(b.client); // knows nothing, like someone who just came in
   b.share.looked.set(a.client.clientID, { at: 0, times: 0 });
   assert.equal(b.getState().streams.list.length, 0);
   server.changed();
-  await new Promise((resolve) => { setTimeout(resolve, 250); });
-  assert.equal(b.getState().streams.list.length, 1);
+  await shared(b);
 });
 
 const line = (n, type, address = `10.0.0.${n}`, protocol = "udp") => `candidate:${n} 1 ${protocol} 2122260223 ${address} 50000 typ ${type} generation 0`;

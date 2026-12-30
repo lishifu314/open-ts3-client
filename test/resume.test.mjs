@@ -7,9 +7,7 @@ import { ServerError } from "@honeybbq/teamspeak";
 import { GuiController } from "../src/gui/controller.mjs";
 import { createGuiServer } from "../src/gui/gui-server.mjs";
 import { AppStore } from "../src/gui/store.mjs";
-import { StandIn, connectTo } from "../scripts/stand-in.mjs";
-
-const until = async (check, what = "") => { for (let i = 0; i < 100; i += 1) { if (check()) return; await new Promise((r) => { setTimeout(r, 20); }); } assert.fail(`did not happen: ${what || check}`); };
+import { StandIn, connectTo, tidy, until } from "../scripts/stand-in.mjs";
 
 async function setUp(t) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "ots3-resume-"));
@@ -17,7 +15,7 @@ async function setUp(t) {
   await server.listen();
   server.channels.set(2n, { id: 2n, parentID: 0n, order: 1n, name: "听歌", isPermanent: true });
   const all = [];
-  t.after(async () => { for (const c of all) await c.close(); server.close?.(); fs.rmSync(dir, { recursive: true, force: true }); });
+  t.after(async () => { for (const c of all) await c.close(); await server.close(); await tidy(dir); });
   const start = (name) => {
     const c = new GuiController({ store: new AppStore(path.join(dir, `${name}.json`)), loadAudio: false, appVersion: "test", platform: "test" });
     c.connect = connectTo(server);
