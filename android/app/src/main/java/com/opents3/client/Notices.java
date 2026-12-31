@@ -305,7 +305,7 @@ final class Notices {
 
     private Notification.Builder builder(String channel, String uid) {
         return new Notification.Builder(context, channel)
-                .setSmallIcon(R.drawable.ic_stat_voice)
+                .setSmallIcon(R.drawable.ic_stat_snow)
                 .setColor(context.getColor(R.color.accent))
                 .setAutoCancel(true)
                 .setShowWhen(true)

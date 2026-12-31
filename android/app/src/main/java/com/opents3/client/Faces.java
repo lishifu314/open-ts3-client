@@ -17,6 +17,7 @@ import android.util.LruCache;
 
 import java.io.ByteArrayOutputStream;
 import java.io.InputStream;
+import java.io.UnsupportedEncodingException;
 import java.net.HttpURLConnection;
 import java.net.URL;
 import java.net.URLEncoder;
@@ -72,7 +73,7 @@ final class Faces {
         Bitmap face = KEPT.get("#");
         if (face != null) return face;
         face = disc(0xff4b9bff, 0xff1d55c4);
-        Drawable flake = context.getDrawable(R.drawable.ic_stat_voice);
+        Drawable flake = context.getDrawable(R.drawable.ic_stat_snow);
         if (flake != null) {
             int edge = SIZE / 4;
             flake.mutate().setTint(0xffffffff);
@@ -123,13 +124,22 @@ final class Faces {
 
     /** The backend mostly has it already. A message must not wait long for a picture. */
     private static Bitmap fetch(String uid, String hash) {
+        try {
+            return load("/api/avatar?uid=" + URLEncoder.encode(uid, "UTF-8") + "&hash=" + URLEncoder.encode(hash, "UTF-8"), SIZE, 900);
+        } catch (UnsupportedEncodingException e) {
+            return null;
+        }
+    }
+
+    /** A picture that the backend has, not much larger than `size`. Null when there is none. Not on the main thread. */
+    static Bitmap load(String path, int size, int waitMs) {
         String url = NodeRuntime.url();
         if (url == null) return null;
         HttpURLConnection c = null;
         try {
-            c = (HttpURLConnection) new URL(url + "/api/avatar?uid=" + URLEncoder.encode(uid, "UTF-8") + "&hash=" + URLEncoder.encode(hash, "UTF-8")).openConnection();
+            c = (HttpURLConnection) new URL(url + path).openConnection();
             c.setConnectTimeout(400);
-            c.setReadTimeout(900);
+            c.setReadTimeout(waitMs);
             if (c.getResponseCode() != 200) return null;
             ByteArrayOutputStream all = new ByteArrayOutputStream();
             byte[] part = new byte[16 * 1024];
@@ -141,10 +151,10 @@ final class Faces {
             options.inJustDecodeBounds = true;
             BitmapFactory.decodeByteArray(data, 0, data.length, options);
             options.inJustDecodeBounds = false;
-            options.inSampleSize = Math.max(1, Integer.highestOneBit(Math.max(1, Math.min(options.outWidth, options.outHeight) / SIZE)));
+            options.inSampleSize = Math.max(1, Integer.highestOneBit(Math.max(1, Math.min(options.outWidth, options.outHeight) / size)));
             return BitmapFactory.decodeByteArray(data, 0, data.length, options);
         } catch (Exception e) {
-            Log.d(TAG, "no face: " + e);
+            Log.d(TAG, "no picture: " + e);
             return null;
         } finally {
             if (c != null) c.disconnect();

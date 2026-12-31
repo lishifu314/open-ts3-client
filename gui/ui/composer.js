@@ -124,7 +124,7 @@ export async function say(text) {
   }
 }
 
-async function sendText(text, uid) {
+export async function sendText(text, uid) {
   if (!uid) return api("/api/message", { text });
   const result = await act("private-message", { uid, clientID: clientByUid(uid)?.id, text });
   if (result.delivered === "offline") toast("对方不在线，上线后会收到", { icon: "envelope-simple:fill" });
@@ -132,8 +132,7 @@ async function sendText(text, uid) {
 }
 
 /** Upload into our channel's files, then post a link that other TS3 clients understand too. */
-export async function sendFiles(files) {
-  const uid = privateMode() ? S.local.peer : null;
+export async function sendFiles(files, uid = privateMode() ? S.local.peer : null) {
   const channel = hereId();
   let quote = reply;
   setReply(null);

@@ -11,7 +11,8 @@
 import net from "node:net";
 import { createHash } from "node:crypto";
 import { imageType } from "./file-store.mjs";
-import { followLink, sameSong } from "./song-links.mjs";
+import { messagesFor, readAnswer, readPicks } from "./song-ai.mjs";
+import { followLink, readShared, sameSong } from "./song-links.mjs";
 import { parseLyrics } from "./song-lyrics.mjs";
 import { addWords, guessWords, openKrc, readWords } from "./song-words.mjs";
 
@@ -21,6 +22,7 @@ const POLL_MS = 2500;
 const IDLE_POLL_MS = 6000; // nothing plays
 const LIST_MS = 20_000; // the list may be in another order and as long as before
 const RETRY_MS = [3000, 6000, 15_000, 30_000];
+const FAR_MS = [4000, 20_000, 60_000]; // nobody looks at the page, only the phone shows the song: at the soonest, at the latest, and while nothing plays
 const WATCH_MS = 40_000; // the page says again and again that somebody looks
 const AFTER_ORDER_MS = 350;
 const MAX_QUEUE = 500;
@@ -72,13 +74,13 @@ export function coverAddress(raw, origin) {
   return url.href;
 }
 
-/** What the site wants back when a song is asked for: its own fields, as it gave them. */
 /** What others say about a lyric. */
 async function askFor(url, referer = "") {
   const res = await fetch(url, { headers: { "User-Agent": "Mozilla/5.0", ...(referer ? { Referer: referer } : {}) }, signal: AbortSignal.timeout(TIMEOUT_MS) });
   if (!res.ok) throw new Error(`逐字歌词取不到（${res.status}）`);
   return res.json();
 }
+/** What the site wants back when a song is asked for: its own fields, as it gave them. */
 const bare = (raw) => Object.fromEntries(["id", "name", "artist", "album", "duration", "coverUrl", "platform", "bvid", "cid", "mid", "mediaId", "hash", "albumId", "vip", "m"].filter((key) => raw[key] !== undefined && raw[key] !== null).map((key) => [key, raw[key]]));
 
 /** Those that the bot counts as nobody in particular. */
@@ -91,6 +93,7 @@ export class SongSite {
   #bot = "";
   #timer = null;
   #watched = 0; // until when somebody looks
+  #following = false; // the phone shows the song outside of the app: src/gui/now-playing.mjs
   #polling = false;
   #failures = 0;
   #entering = null;
@@ -135,6 +138,7 @@ export class SongSite {
       this.#bot = this.saved.bot ?? "";
     }
     this.onChange();
+    if (this.#following) this.#poll(1);
   }
 
   close() {
@@ -166,8 +170,29 @@ export class SongSite {
   watch(on) {
     const before = this.#watched > Date.now();
     this.#watched = on && this.origin ? Date.now() + WATCH_MS : 0;
-    if (!on) { clearTimeout(this.#timer); return; }
+    if (!on) { clearTimeout(this.#timer); if (this.#following) this.#later(); return; }
     if (!before && this.origin && this.phase !== "password" && this.phase !== "bot") this.#poll();
+  }
+
+  /** Whether the song is shown somewhere outside of the page. */
+  follow(on) {
+    if (this.#following === on) return;
+    this.#following = on;
+    if (this.#watched > Date.now()) return;
+    clearTimeout(this.#timer);
+    if (on && this.origin && this.phase !== "password" && this.phase !== "bot") this.#poll(1);
+  }
+
+  /** The bot has another nickname: most likely another song. */
+  nudge() { if (this.#following && this.#watched <= Date.now() && ["on", "error"].includes(this.phase)) this.#poll(800); }
+
+  /** The next look when nobody is at the page: when the song should be over. */
+  #later(times = 1) {
+    if (!this.origin || this.phase === "password" || this.phase === "bot") return;
+    const { playing, song, duration = 0, elapsed = 0, at = 0 } = this.player ?? {};
+    const [soonest, latest, idle] = FAR_MS;
+    const left = (duration - elapsed) * 1000 - (Date.now() - at) + 1500;
+    this.#poll((!song || !playing ? idle : Math.min(latest, Math.max(soonest, duration ? left : latest))) * times);
   }
 
   /* ---------------- getting in ---------------- */
@@ -422,7 +447,7 @@ export class SongSite {
     } finally {
       this.#polling = false;
     }
-    if (this.#watched > Date.now()) this.#poll(next);
+    if (this.#watched > Date.now()) this.#poll(next); else if (this.#following) this.#later(this.#failures ? 3 : 1);
   }
 
   /** The song without the list, as the site's list of bots has it. Null when it does not say. */
@@ -636,6 +661,7 @@ export class SongSite {
   /** The songs of a link from another program, or of a list that was found by searching, to look at first. */
   async peek({ link, platform: where, id: which }) {
     const found = which ? { platform: text(where, 20), kind: "playlist", id: text(which, 80) } : await followLink(link).catch(() => { throw new Error("短链接打不开，换成完整的链接"); });
+    if (found?.kind === "song") throw new Error("这是一首歌的链接，不是歌单");
     if (!found) throw new Error("认不出这个链接。支持网易云、QQ 音乐、酷狗、YouTube 和 Spotify 的歌单");
     const { platform, kind, id } = found;
     const at = `/api/music/${kind}/${encodeURIComponent(id)}`;
@@ -646,6 +672,48 @@ export class SongSite {
     let name = text(answer.name, 40);
     if (!name && kind === "playlist") name = text((await this.#ask(`${at}/detail${from}`).catch(() => null))?.playlist?.name, 40);
     return { name: name || (kind === "album" ? songs[0].album : "") || "导入的歌单", from: sourceName(platform), foreign: platform === "spotify", songs };
+  }
+
+  /** A song by its name, where it can be played. Null when it is nowhere. */
+  async find({ name, artist = "" }) {
+    const wanted = { name: text(name, 100), artist: text(artist, 100), duration: 0 };
+    if (!wanted.name) return null;
+    const first = ["netease", "qq", "kugou"].includes(this.source) ? this.source : "netease";
+    return this.#song(await this.#elsewhere(wanted, [...new Set([first, "netease", "qq"])]));
+  }
+
+  /** What was shared from another program: a list, a song, or neither. */
+  async shared(words) {
+    const link = await followLink(words).catch(() => null);
+    if (link && link.kind !== "song") return { kind: "list" };
+    const named = readShared(words);
+    if (!named && link?.platform === "netease") {
+      const { songs } = await askFor(`${this.wordsFrom.netease}/api/song/detail?ids=[${link.id}]`, "https://music.163.com/").catch(() => ({}));
+      if (songs?.[0]?.name) return { kind: "song", song: await this.find({ name: songs[0].name, artist: (songs[0].artists ?? []).map((x) => x.name).join("、") }) };
+    }
+    if (named) return { kind: "song", name: named.name, song: await this.find(named) };
+    return { kind: link ? "song" : "words", song: null };
+  }
+
+  /* ---------------- the AI of the site ---------------- */
+
+  /** `turns`: what was said so far, [{ role, content }]. -> { say, picks }: names only, to be looked for one by one. */
+  async askAi(turns) {
+    const messages = messagesFor({ turns: Array.isArray(turns) ? turns : [], now: this.player?.song, next: this.player?.queue.slice(Math.max(0, (this.player.index ?? -1) + 1)) ?? [] });
+    if (messages.at(-1).role !== "user") throw new Error("想听什么？");
+    const res = await this.#send("/site/ai/chat", { method: "POST", body: { messages, stream: false }, timeout: 90_000 });
+    const raw = (await res.text()).slice(0, 200_000);
+    let says = "";
+    try { const { error } = JSON.parse(raw); says = text(error?.message ?? error, 160); } catch { /* no mistake in there */ }
+    if (res.status === 401 && says === "未登录") { this.#set("password"); throw new Error("先填点歌站的口令"); }
+    if (!res.ok || says) throw new Error(res.status === 404 ? "这个点歌站没有 AI 点歌" : `网站的 AI 没答上来：${says || res.status}`);
+    return readPicks(readAnswer(raw));
+  }
+
+  /** Whether the site has an AI for everybody, and which. */
+  async ai() {
+    const answer = await this.#ask("/site/ai").catch(() => null);
+    return { there: Boolean(answer?.shared ?? answer?.ok), model: text(answer?.shared?.model ?? "", 60) };
   }
 
   /* ---------------- many songs at once ---------------- */
@@ -727,7 +795,8 @@ export class SongSite {
     for (const platform of where) {
       if (!this.sources.some((x) => x.id === platform)) continue;
       const answer = await this.#ask(`/api/music/search?platform=${platform}&q=${encodeURIComponent(`${song.name} ${singer}`.slice(0, 100))}&limit=10&offset=0`, { timeout: SEARCH_TIMEOUT_MS }).catch((error) => { if (error.password || error.network) throw error; return null; });
-      const same = sameSong(song, (answer?.songs ?? []).map((x) => ({ platform, ...x })));
+      const all = (answer?.songs ?? []).map((x) => ({ platform, ...x }));
+      const same = sameSong(song, all) ?? (song.artist ? null : all.find((x) => sameSong({ ...song, artist: x.artist }, [x])));
       if (same) return same;
     }
     return null;

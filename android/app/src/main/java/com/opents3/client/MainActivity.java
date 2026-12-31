@@ -33,6 +33,7 @@ import android.webkit.WebView;
 import android.webkit.WebViewClient;
 import android.widget.Button;
 import android.widget.FrameLayout;
+import android.widget.ImageView;
 import android.widget.LinearLayout;
 import android.widget.ScrollView;
 import android.widget.TextView;
@@ -58,6 +59,7 @@ public class MainActivity extends Activity implements NodeRuntime.Listener {
     private MusicPanel musicPanel;
     private TextView status;
     private View statusPanel;
+    private View greeting; // the ermine, while it starts
     private View errorActions;
     private volatile String guiUrl;
     private PermissionRequest pendingWebPermission;
@@ -65,6 +67,7 @@ public class MainActivity extends Activity implements NodeRuntime.Listener {
     private PhoneSettings phoneSettings;
     private String toOpen; // a conversation, from a notification, once the page is there
     private String toFollow; // a ts3server link that was tapped somewhere
+    private ShareIn shareIn;
     private FullScreen fullScreen;
     private ScreenShare screenShare;
 
@@ -80,6 +83,7 @@ public class MainActivity extends Activity implements NodeRuntime.Listener {
         configureWebView(webView);
         root.addView(webView, new FrameLayout.LayoutParams(-1, -1));
         musicPanel = new MusicPanel(this, root, webView);
+        shareIn = new ShareIn(this);
         filePicker = new FilePicker(this, REQ_FILE, REQ_CAMERA);
         phoneSettings = new PhoneSettings(this, REQ_PERMISSIONS);
         fullScreen = new FullScreen(this);
@@ -125,9 +129,17 @@ public class MainActivity extends Activity implements NodeRuntime.Listener {
         actions.setVisibility(View.GONE);
         errorActions = actions;
 
+        ImageView ermine = new ImageView(this);
+        ermine.setImageResource(R.drawable.ermine);
+        ermine.setAdjustViewBounds(true);
+        greeting = ermine;
+
         LinearLayout column = new LinearLayout(this);
         column.setOrientation(LinearLayout.VERTICAL);
         column.setGravity(Gravity.CENTER);
+        LinearLayout.LayoutParams place = new LinearLayout.LayoutParams(Math.round(210 * getResources().getDisplayMetrics().density), -2);
+        place.gravity = Gravity.CENTER_HORIZONTAL;
+        column.addView(ermine, place);
         column.addView(status, new LinearLayout.LayoutParams(-1, -2));
         column.addView(actions, new LinearLayout.LayoutParams(-1, -2));
         ScrollView scroll = new ScrollView(this);
@@ -146,6 +158,7 @@ public class MainActivity extends Activity implements NodeRuntime.Listener {
 
     private void quitApp() {
         stopService(new Intent(this, VoiceService.class));
+        Widgets.asleep(this);
         finishAndRemoveTask();
         // node::Start runs once per process: the next launch needs a fresh one.
         android.os.Process.killProcess(android.os.Process.myPid());
@@ -217,8 +230,10 @@ public class MainActivity extends Activity implements NodeRuntime.Listener {
             @Override
             public WebResourceResponse shouldInterceptRequest(WebView v, WebResourceRequest request) {
                 String gui = guiUrl;
-                if (gui == null || !request.getUrl().toString().startsWith(gui) || !SitePicture.PATH.equals(request.getUrl().getPath())) return null;
-                return musicPanel.pictureFile();
+                String path = request.getUrl().getPath();
+                if (gui == null || path == null || !request.getUrl().toString().startsWith(gui + "/")) return null;
+                if (path.startsWith(ShareIn.PATH)) return shareIn.read(path);
+                return SitePicture.PATH.equals(path) ? musicPanel.pictureFile() : null;
             }
 
             @Override
@@ -353,6 +368,7 @@ public class MainActivity extends Activity implements NodeRuntime.Listener {
     public void onError(String message) {
         main.post(() -> {
             statusPanel.setVisibility(View.VISIBLE);
+            greeting.setVisibility(View.GONE);
             status.setGravity(Gravity.START);
             status.setTextSize(13);
             status.setTypeface(Typeface.MONOSPACE);
@@ -388,6 +404,7 @@ public class MainActivity extends Activity implements NodeRuntime.Listener {
     /** From a notification: its conversation. Or a ts3server link: gui/ui/scan.js. */
     private void understand(Intent intent) {
         if ((intent.getFlags() & Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY) != 0) return; // back to the app, and that link is long done
+        if (shareIn.understand(intent)) return;
         toOpen = intent.getStringExtra(Notices.EXTRA_UID);
         Uri link = intent.getData();
         if (link != null && "ts3server".equalsIgnoreCase(link.getScheme())) toFollow = link.toString();
@@ -405,6 +422,8 @@ public class MainActivity extends Activity implements NodeRuntime.Listener {
         if (webView == null || webView.getVisibility() != View.VISIBLE) return;
         if (toFollow != null) webView.evaluateJavascript("window.__ots3Link&&window.__ots3Link(" + JSONObject.quote(toFollow) + ")", null);
         toFollow = null;
+        String shared = shareIn.take();
+        if (shared != null) webView.evaluateJavascript("window.__ots3Shared&&window.__ots3Shared(" + shared + ")", null);
         if (toOpen == null || toOpen.isEmpty()) return;
         webView.evaluateJavascript("window.__ots3Open&&window.__ots3Open(" + JSONObject.quote(toOpen) + ")", null);
         toOpen = null;

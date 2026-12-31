@@ -52,12 +52,13 @@ const unseen = () => document.hidden || (!byPhone() && !document.hasFocus());
 /** What a notification leads to: a private conversation, or CHANNEL for the chat of our channel. */
 const CHANNEL = "#";
 let waiting = ""; // tapped before the page was ready
-function open(uid) {
+export function open(uid) {
   if (!uid) return;
   if (!S.state || !online()) { waiting = uid; return; }
   waiting = "";
   closeAll();
   openPanel(false);
+  if (uid === "song") return void setPage(S.state.settings.musicUrl ? "music" : "channels"); // from the lock screen or a widget
   if (uid !== CHANNEL) return void openPrivate(uid, (S.state.conversations ?? []).find((c) => c.uid === uid)?.name ?? "");
   setPage("channels");
   showChat(true);

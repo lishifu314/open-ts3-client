@@ -1,4 +1,11 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="app_name">TSnow</string>
+    <string name="widget_wide">频道和正在放的歌</string>
+    <string name="widget_strip">正在放的歌，一条</string>
+    <string name="widget_small">正在放的歌，小方块</string>
+    <string name="widget_wide_about">谁在频道里，在放什么，切歌，开关麦</string>
+    <string name="widget_strip_about">歌名、暂停、下一首、开关麦</string>
+    <string name="widget_small_about">封面、歌名、暂停</string>
+    <string name="share_label">TSnow</string>
 </resources>

@@ -34,6 +34,7 @@ public class VoiceService extends Service {
     private static final String CHANNEL = "voice";
     static final String ACTION_REPLY = "com.opents3.client.REPLY";
     private static final String ACTION_QUIT = "com.opents3.client.QUIT";
+    static final String ACTION_SONG = "com.opents3.client.SONG";
     private static final String ACTION_MUTE = "com.opents3.client.MUTE";
     private static final String ACTION_STOP_SHARING = "com.opents3.client.STOP_SHARING";
     private static final int NOTIFICATION_ID = 1;
@@ -48,6 +49,7 @@ public class VoiceService extends Service {
     private PowerManager.WakeLock wakeLock;
     private WifiManager.WifiLock[] wifiLocks;
     private NoticeFeed feed;
+    private SongControls song;
     private boolean wasThere; // the standing notification, since it was last put up
     private JSONObject state = new JSONObject(); // where we are: Alerts.status() in src/gui/alerts.mjs
 
@@ -86,6 +88,7 @@ public class VoiceService extends Service {
     static void setInFront(boolean visible) {
         inFront = visible;
         Notices.setInFront(visible);
+        if (visible && running != null) running.song.back();
         if (visible) Background.end();
         else Background.begin();
         if (!visible || !outdated || running == null) return;
@@ -98,13 +101,21 @@ public class VoiceService extends Service {
         super.onCreate();
         running = this;
         Notices notices = Notices.get(this);
+        song = new SongControls(this);
         feed = new NoticeFeed(note -> {
-            if (!"state".equals(note.optString("kind"))) {
-                notices.take(note);
-                return;
+            switch (note.optString("kind")) {
+                case "state":
+                    state = note;
+                    refresh();
+                    Widgets.take(this, note);
+                    break;
+                case "song":
+                case "lyrics":
+                    song.take(note);
+                    break;
+                default:
+                    notices.take(note);
             }
-            state = note;
-            refresh();
         });
         feed.start();
     }
@@ -143,8 +154,11 @@ public class VoiceService extends Service {
             return START_NOT_STICKY;
         }
         if (intent != null && ACTION_MUTE.equals(intent.getAction())) {
-            boolean mute = !state.optBoolean("muted");
-            new Thread(() -> NoticeFeed.mute(mute), "ots3-mute").start(); // the feed then brings the new state
+            turnMicrophone();
+            return START_STICKY;
+        }
+        if (intent != null && ACTION_SONG.equals(intent.getAction())) {
+            song.press(intent.getStringExtra(SongControls.WHAT));
             return START_STICKY;
         }
         if (intent != null && ACTION_STOP_SHARING.equals(intent.getAction())) {
@@ -164,6 +178,19 @@ public class VoiceService extends Service {
         whenShown = null;
         if (then != null) then.run();
         return START_STICKY;
+    }
+
+    private void turnMicrophone() {
+        boolean mute = !state.optBoolean("muted");
+        new Thread(() -> NoticeFeed.mute(mute), "ots3-mute").start(); // the feed then brings the new state
+    }
+
+    /** A button of a widget. False when nobody is there to do it. */
+    static boolean press(String what) {
+        if (running == null) return false;
+        if ("mic".equals(what)) running.turnMicrophone();
+        else running.song.press(what);
+        return true;
     }
 
     private String title() {
@@ -200,7 +227,7 @@ public class VoiceService extends Service {
                 PendingIntent.FLAG_IMMUTABLE | PendingIntent.FLAG_UPDATE_CURRENT);
 
         Notification.Builder builder = new Notification.Builder(this, CHANNEL)
-                .setSmallIcon(R.drawable.ic_stat_voice)
+                .setSmallIcon(R.drawable.ic_stat_snow)
                 .setColor(getColor(R.color.accent))
                 .setContentTitle(title())
                 .setContentText(words())
@@ -281,6 +308,7 @@ public class VoiceService extends Service {
     private void quit() {
         new Thread(() -> {
             NodeRuntime.requestDisconnect(this);
+            Widgets.asleep(this);
             releaseLocks();
             stopForeground(STOP_FOREGROUND_REMOVE);
             stopSelf();
@@ -292,6 +320,8 @@ public class VoiceService extends Service {
     public void onDestroy() {
         if (running == this) running = null;
         if (feed != null) feed.end();
+        if (song != null) song.end();
+        Widgets.asleep(this);
         releaseLocks();
         super.onDestroy();
     }

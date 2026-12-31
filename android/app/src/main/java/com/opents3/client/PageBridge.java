@@ -131,6 +131,12 @@ final class PageBridge {
         main.post(() -> phone.open(what));
     }
 
+    /** Asks the home screen to take one of our widgets. False when it cannot be asked. */
+    @JavascriptInterface
+    public boolean pinWidget(String kind) {
+        return Widgets.pin(activity, kind);
+    }
+
     /** Hands the downloaded new version to Android, which asks before it installs. */
     @JavascriptInterface
     public void installUpdate(String name) {

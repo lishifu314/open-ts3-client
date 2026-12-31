@@ -7,6 +7,10 @@ const KINDS = [
   ["qq", "playlist", /y\.qq\.com\/.*?(?:playlist\/|taoge\.html\?(?:[^\s#]*?&)?id=|playlist\.html\?(?:[^\s#]*?&)?id=)(\d{3,20})/i],
   ["spotify", "playlist", /(?:open\.spotify\.com\/(?:intl-[\w-]+\/)?playlist\/|spotify:playlist:)([A-Za-z0-9]{16,40})/],
   ["youtube", "playlist", /(?:youtube\.com|youtu\.be)\/[^\s#]*?[?&]list=([\w-]{10,60})/i],
+  ["netease", "song", /music\.163\.com\/.*?song(?:\?(?:[^\s#]*?&)?id=|\/)(\d{3,20})/i],
+  ["qq", "song", /y\.qq\.com\/.*?(?:songDetail\/|song\.html\?(?:[^\s#]*?&)?song(?:mid|id)=|playsong\.html\?(?:[^\s#]*?&)?song(?:mid|id)=)(\w{6,20})/i],
+  ["spotify", "song", /(?:open\.spotify\.com\/(?:intl-[\w-]+\/)?track\/|spotify:track:)([A-Za-z0-9]{16,40})/],
+  ["youtube", "song", /(?:youtube\.com\/(?:watch\?(?:[^\s#]*?&)?v=|shorts\/)|youtu\.be\/)([\w-]{11})/i],
   ["kugou", "playlist", /kugou\.com\/.*?(?:songlist\/|special\/single\/|global_collection_id=)([\w-]{3,60})/i],
 ];
 /** Hosts that only lead on to one of the above. */
@@ -42,6 +46,15 @@ export async function followLink(text, fetcher = fetch) {
   return null;
 }
 const decode = (value) => { try { return decodeURIComponent(value); } catch { return ""; } };
+
+/** Which song other programs say that they share: "分享周杰伦的单曲《晴天》: https://…", "周杰伦《晴天》 https://…". Null for a list. */
+export function readShared(words) {
+  const all = String(words ?? "").replace(/https?:\/\/\S+/g, " ").replace(/[（(]来自[^）)]*[）)]/g, " ").replace(/@\S+/g, " ");
+  const m = /^(.*?)《([^《》]{1,100})》(.*)$/s.exec(all);
+  if (!m || /歌单|专辑|播客|电台/.test(m[1])) return null;
+  const artist = m[1].replace(/.*分享/s, "").replace(/(?:创建|演唱|发布)?的(?:单曲|歌曲|歌|音乐)?\s*$/, "").replace(/^[\s:：]+|[\s:：]+$/g, "");
+  return { name: m[2].trim(), artist: artist.slice(0, 100) };
+}
 
 /* ---------------- the same song elsewhere ---------------- */
 

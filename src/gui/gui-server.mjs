@@ -25,6 +25,7 @@ const MIME_TYPES = {
   ".jpeg": "image/jpeg",
   ".ico": "image/x-icon",
   ".woff2": "font/woff2",
+  ".webp": "image/webp",
   ".mp3": "audio/mpeg",
   ".ogg": "audio/ogg",
 };
@@ -446,10 +447,11 @@ export async function createGuiServer({
     const status = () => { const now = JSON.stringify(controller.alerts.status()); if (now !== said) line(said = now); };
     status();
     const unfollow = controller.subscribe(status);
+    const unsing = controller.playing.on((now) => line(JSON.stringify(now)));
     const beat = setInterval(() => line(""), 15_000);
     beat.unref?.();
     sseClients.add(res);
-    const cleanup = () => { clearInterval(beat); off(); unfollow(); sseClients.delete(res); };
+    const cleanup = () => { clearInterval(beat); off(); unfollow(); unsing(); sseClients.delete(res); };
     req.on("close", cleanup);
     res.on("error", cleanup);
   }

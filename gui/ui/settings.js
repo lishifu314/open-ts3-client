@@ -346,11 +346,21 @@ function openWindows() {
   });
 }
 
+const WIDGETS = [["wide", "桌面小组件，大", "频道里有谁、在放什么、切歌、开关麦"], ["strip", "桌面小组件，一条", "歌名、暂停、下一首、开关麦"], ["small", "桌面小组件，小方块", "封面和暂停"]];
+/** Android asks where it should go; some home screens cannot be asked. */
+function pin(kind) {
+  if (window.OTS3Shell?.pinWidget?.(kind)) return;
+  toast("这个桌面不能从软件里加。长按桌面空白的地方，点“小组件”，找到 TSnow", { stay: 7000 });
+}
+
 function openMusicSite() {
   const url = h("input", { class: "text-input", type: "url", value: S.state.settings.musicUrl, placeholder: "https://", "aria-label": "点歌站网址" });
   const { musicPage } = S.state.settings;
   openDialog({ title: "点歌站", width: 460, sheet: true, body: [url, hint("留空就不显示“点歌”。"),
-    group("点歌页", segmented([{ value: "own", text: "原生" }, { value: "site", text: "网站" }], musicPage, (page) => save({ musicPage: page }), "用哪一种点歌页面"), hint("两种用的是同一个队列。点歌页右上角的 ⋮ 里也能换。"))], ok: { text: "保存", run: () => api("/api/music-url", { url: url.value.trim() }) } });
+    group("点歌页", segmented([{ value: "own", text: "原生" }, { value: "site", text: "网站" }], musicPage, (page) => save({ musicPage: page }), "用哪一种点歌页面"), hint("两种用的是同一个队列。点歌页右上角的 ⋮ 里也能换。")),
+    android() ? group("不打开软件也能看", card(
+      line({ text: "锁屏和通知栏", sub: "封面、歌词、切歌，包括小组件", right: toggle(S.state.settings.songControls, "在锁屏和通知栏显示正在放的歌", (songControls) => save({ songControls })) }),
+      ...WIDGETS.map(([kind, text, sub]) => line({ text, sub, right: h("button", { class: "allowed no", type: "button", onclick: () => pin(kind) }, "放到桌面") })))) : null], ok: { text: "保存", run: () => api("/api/music-url", { url: url.value.trim() }) } });
 }
 
 function openHistory() {

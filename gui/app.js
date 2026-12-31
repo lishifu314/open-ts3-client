@@ -16,6 +16,7 @@ import { onSignal, forgetShares, renderShareBar, renderStage, resetShares, wireS
 import { onAlert, renderAlerts } from "./ui/alerts.js";
 import { renderPhone } from "./ui/phone.js";
 import { openMyCode, openScan, renderLinks } from "./ui/scan.js";
+import { renderShared } from "./ui/share-in.js";
 import { closeSongs, isOwn, openLists, openSongMenu, renderSongs } from "./ui/songs.js";
 import { renderSounds } from "./ui/sounds.js";
 import { stripHere, wireStrip } from "./ui/strips.js";
@@ -91,6 +92,7 @@ function plusMenu(e, first, code) {
 
 function renderMusic() {
   renderSongs();
+  renderShared();
   $("musicReload").hidden = isOwn();
   const url = S.state.settings.musicUrl;
   const { phase, detail } = music.status;

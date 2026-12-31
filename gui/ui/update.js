@@ -100,7 +100,7 @@ export function openAbout() {
   const about = openDialog({
     title: "关于和更新", width: 460, sheet: true,
     body: [
-      h("div", { class: "about-head" }, h("span", { class: "login-mark" }, ic("snowflake:fill", 40)), h("h3", {}, "TSnow"), h("p", {}, update ? `${app.version}，有新版本 ${update.version}` : `版本 ${app.version}`)),
+      h("div", { class: "about-head" }, h("img", { class: "ermine", src: "media/ermine-hello.webp", alt: "", draggable: "false" }), h("h3", {}, "TSnow"), h("p", {}, update ? `${app.version}，有新版本 ${update.version}` : `版本 ${app.version}`)),
       update ? h("button", { class: "pill primary wide", onclick: () => { about.close(); openUpdate(); } }, ic("download-simple", 20), `更新到 ${update.version}`) : look,
       card(line({ text: "自动检查更新", sub: "有新版本就提醒，不会自己安装", right: toggle(S.state.settings.updates, "自动检查更新", (updates) => setVoice({ updates })) })),
       card(out("下载页", "所有版本，手机和电脑都有，可以发给朋友", `${home}/releases`), out("源代码", "MIT 许可，谁都能用", home)),

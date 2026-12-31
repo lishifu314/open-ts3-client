@@ -64,6 +64,8 @@ async function site(t, { door = true, bots = true } = {}) {
       if (url.pathname.startsWith("/site/spotify/")) return send(200, { name: "Drive", songs: [{ id: "sp1", name: "歌 50", artist: "北窗", duration: 201, platform: "spotify" }, { id: "sp2", name: "哪也没有", artist: "无名", duration: 100, platform: "spotify" }] });
       if (url.pathname.endsWith("/detail")) return send(200, { playlist: { name: "冬日循环" } });
       if (url.pathname.startsWith("/api/music/playlist/")) return send(200, { songs: url.pathname.endsWith("404404") ? [] : Array.from({ length: 230 }, (_, i) => song(1000 + i)) });
+      if (url.pathname === "/site/ai") return send(200, { ok: true, shared: { host: "api.deepseek.com", model: "flash" } });
+      if (url.pathname === "/site/ai/chat") return req.method !== "POST" ? send(200, { error: "不支持" }) : body.includes("坏") ? send(200, { error: "额度用完了" }) : send(200, { choices: [{ message: { content: '{"say":"来了","songs":[{"name":"歌 51","artist":"北窗"},{"name":"哪也没有","artist":"无名"}]}' } }] });
       if (url.pathname === "/site/source") return send(200, { src: "youtube" });
       if (url.pathname === "/site/lyrics") return send(200, { lrc: "[00:01.50]一\n[00:03.00]二" });
       if (url.pathname === "/search") return send(200, { candidates: url.search.includes("hash=0123") ? [{ id: "x", accesskey: "../" }, { id: "5", accesskey: "AB", duration: 200400 }] : [] });
@@ -497,4 +499,42 @@ test("the time of the song runs evenly, whatever the buffer does", () => {
 test("words that come too fast are passed over", () => {
   assert.deepEqual(landings([[1, 1.1, 1.2, 1.5], [], [1.55, 1.8], [5]]), [[0, 0], [0, 2], [2, 0], [2, 1], [3, 0]]);
   assert.deepEqual(landings([]), []);
+});
+
+test("while nobody looks at the page it is asked rarely, and only when the phone shows the song", async (t) => {
+  const { base, seen } = await site(t, { door: false });
+  const songs = open(t, base);
+  await new Promise((r) => { setTimeout(r, 60); });
+  assert.equal(seen.length, 0);
+  songs.follow(true);
+  await until(() => songs.player?.song);
+  const count = seen.length;
+  await new Promise((r) => { setTimeout(r, 300); });
+  assert.ok(seen.length <= count + 3, "then it waits for the end of the song");
+  const before = seen.length;
+  songs.nudge();
+  await until(() => seen.length > before, "the bot has a new name");
+  songs.follow(false);
+  const last = seen.length;
+  songs.nudge();
+  await new Promise((r) => { setTimeout(r, 1000); });
+  assert.ok(seen.length <= last + 2);
+});
+
+test("the AI of the site picks, the songs are looked for, and what was shared is found", async (t) => {
+  const { base } = await site(t, { door: false });
+  const songs = open(t, base);
+  songs.wordsFrom = { netease: base, kugou: base };
+  songs.watch(true);
+  await until(() => songs.player?.song);
+  assert.deepEqual(await songs.ai(), { there: true, model: "flash" });
+  const { say, picks } = await songs.askAi([{ role: "user", content: "安静的" }]);
+  assert.deepEqual([say, picks.length], ["来了", 2]);
+  assert.equal((await songs.find(picks[0])).name, "歌 51");
+  assert.equal(await songs.find(picks[1]), null);
+  await assert.rejects(songs.askAi([{ role: "user", content: "坏" }]), /额度用完了/);
+  await assert.rejects(songs.askAi([]), /想听什么/);
+  assert.equal((await songs.shared("分享北窗的单曲《歌 52》: https://music.163.com/song?id=52 (来自@网易云音乐)")).song.name, "歌 52");
+  assert.deepEqual(await songs.shared("https://music.163.com/playlist?id=123456"), { kind: "list" });
+  assert.deepEqual(await songs.shared("晚上好"), { kind: "words", song: null });
 });

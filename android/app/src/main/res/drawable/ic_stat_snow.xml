@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- scripts/make-android-art.py -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="24dp" android:height="24dp" android:viewportWidth="24" android:viewportHeight="24">
+    <path android:strokeColor="#FFFFFFFF" android:strokeWidth="1.9" android:strokeLineCap="round" android:strokeLineJoin="round"
+        android:pathData="M12.00 12.00L12.00 2.40M12.00 7.20L9.33 5.33M12.00 7.20L14.67 5.33M12.00 12.00L20.31 7.20M16.16 9.60L16.44 6.35M16.16 9.60L19.12 10.98M12.00 12.00L20.31 16.80M16.16 14.40L19.12 13.02M16.16 14.40L16.44 17.65M12.00 12.00L12.00 21.60M12.00 16.80L14.67 18.67M12.00 16.80L9.33 18.67M12.00 12.00L3.69 16.80M7.84 14.40L7.56 17.65M7.84 14.40L4.88 13.02M12.00 12.00L3.69 7.20M7.84 9.60L4.88 10.98M7.84 9.60L7.56 6.35" />
+</vector>

@@ -60,6 +60,7 @@ export const DEFAULT_APP_SETTINGS = Object.freeze({
   browserInputDeviceId: "",
   browserOutputDeviceId: "",
   musicUrl: DEFAULT_MUSIC_URL,
+  songControls: true, // the song on the lock screen, in the notifications and on the widgets
   musicPage: "own", // the 点歌 page: our "own", or the "site" itself
   transmitMode: "voice",
   saveChats: true,
@@ -247,6 +248,7 @@ export function normalizeAppSettings(input = {}) {
       .filter(([id, key]) => /^(built-in|mine|server)\/[^/\\]{1,200}$/.test(id) && typeof key === "string" && key).slice(0, 60).map(([id, key]) => [id, key.slice(0, 60)])),
     stickerMotion: ["once", "off"].includes(raw.stickerMotion) ? raw.stickerMotion : defaults.stickerMotion,
     steady: bool(raw.steady, defaults.steady),
+    songControls: bool(raw.songControls, defaults.songControls),
     musicPage: raw.musicPage === "site" ? "site" : defaults.musicPage,
     voiceStrip: raw.voiceStrip === "channels" ? "channels" : defaults.voiceStrip,
     updates: bool(raw.updates, defaults.updates),

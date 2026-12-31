@@ -12,13 +12,14 @@ const ICONS = {
     chat-circle-dots chat-teardrop-text check copy dots-three-vertical download-simple ear file folder-open
     folder-simple folder-simple-plus funnel gear-six hand-palm hand-pointing hourglass-medium image images key magnifying-glass
     microphone microphone-slash moon music-notes paper-plane-right paperclip pencil-simple pencil-simple-line
+    question image-broken
     plugs prohibit shield-check sidebar-simple sign-in sign-out sliders-horizontal smiley speaker-high speaker-slash
     star trash user-circle user-plus users-three upload-simple x circle info link lock-simple-open warning-circle
     identification-card user snowflake monitor monitor-play screencast corners-out corners-in picture-in-picture
     frame-corners eyedropper bell palette gauge heart arrow-bend-up-left arrow-line-up at cursor-text
     repeat repeat-once shuffle queue microphone-stage subtitles megaphone scissors keyboard
     qr-code scan share-network flashlight globe playlist list-plus user-gear floppy-disk swap`,
-  bold: `caret-down caret-left caret-right caret-up caret-up-down check hash minus plus x`,
+  bold: `arrow-up caret-down caret-left caret-right caret-up caret-up-down check hash minus plus x`,
   fill: `camera chat-circle-dots circle crown-simple ear envelope-simple folder folder-open gear-six hand-pointing
     identification-card image key keyboard microphone microphone-slash moon moon-stars music-note music-notes
     paper-plane-right pencil-simple phone-disconnect prohibit record shield-check sidebar-simple snowflake speaker-high

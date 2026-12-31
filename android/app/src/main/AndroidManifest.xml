@@ -44,12 +44,56 @@
                 <category android:name="android.intent.category.BROWSABLE" />
                 <data android:scheme="ts3server" />
             </intent-filter>
+            <!-- From other programs: a song or a list to play, pictures and files for the chat. ShareIn.java -->
+            <intent-filter android:label="@string/share_label">
+                <action android:name="android.intent.action.SEND" />
+                <action android:name="android.intent.action.SEND_MULTIPLE" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <data android:mimeType="*/*" />
+            </intent-filter>
         </activity>
 
         <service
             android:name=".VoiceService"
             android:exported="false"
             android:foregroundServiceType="microphone|mediaPlayback|mediaProjection" />
+
+        <!-- For the home screen: Widgets.java -->
+        <receiver
+            android:name=".Widgets$Wide"
+            android:exported="false"
+            android:label="@string/widget_wide">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+            </intent-filter>
+            <meta-data
+                android:name="android.appwidget.provider"
+                android:resource="@xml/widget_wide" />
+        </receiver>
+
+        <receiver
+            android:name=".Widgets$Strip"
+            android:exported="false"
+            android:label="@string/widget_strip">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+            </intent-filter>
+            <meta-data
+                android:name="android.appwidget.provider"
+                android:resource="@xml/widget_strip" />
+        </receiver>
+
+        <receiver
+            android:name=".Widgets$Small"
+            android:exported="false"
+            android:label="@string/widget_small">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+            </intent-filter>
+            <meta-data
+                android:name="android.appwidget.provider"
+                android:resource="@xml/widget_small" />
+        </receiver>
 
         <!-- The downloaded new version, for Android's installer only. -->
         <provider

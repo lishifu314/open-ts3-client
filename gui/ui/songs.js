@@ -2,8 +2,9 @@
 // Everything comes through src/gui/song-site.mjs; the site's own page is the
 // other choice, see music-host.js.
 import { S, act, changed, forget, h, ic, setVoice } from "./core.js";
-import { iceButton, playButton } from "./crystals.js";
+import { iceButton, littleFlake, playButton } from "./crystals.js";
 import { ask, fail, hint, line, openMenu, slider, toast, toggle } from "./overlay.js";
+import { openAi } from "./song-ai.js";
 import { openAccount, roleName } from "./song-account.js";
 import { openImport, openLists, putAway } from "./song-lists.js";
 import { addButton, at, cover, order, row, takeItems, under } from "./song-rows.js";
@@ -193,7 +194,7 @@ function drawQueue(host) {
     before.length ? h("button", { class: "soft-btn song-before", onclick: () => { local.before = !local.before; forget("songQueue"); draw(); } }, ic(local.before ? "caret-up:bold" : "clock-counter-clockwise:fill", 17), local.before ? "收起前面的" : `前面还有 ${before.length} 首`) : null,
     local.before && before.length ? h("div", { class: "card songs gone" }, before.map(queueRow)) : null,
     h("div", { class: "song-label" }, h("h3", { class: "label" }, after.length ? `接下来 ${after.length} 首` : "接下来"), after.length ? h("button", { class: "text-btn", onclick: clear }, "清空") : null),
-    after.length ? h("div", { class: "card songs" }, after.map(queueRow)) : h("div", { class: "card song-empty" }, ic("music-notes", 30), h("p", {}, "后面没有歌了"), h("button", { class: "pill primary", onclick: () => search(true) }, ic("magnifying-glass", 18), "去点一首")),
+    after.length ? h("div", { class: "card songs" }, after.map(queueRow)) : h("div", { class: "card song-empty" }, h("img", { class: "ermine", src: "media/ermine-think.webp", alt: "", draggable: "false" }), h("p", {}, "后面没有歌了"), h("button", { class: "pill primary", onclick: () => search(true) }, ic("magnifying-glass", 18), "去点一首"), h("button", { class: "text-btn", onclick: openAi }, "不知道听什么？让 AI 挑")),
   ].filter(Boolean));
   host.scrollTop = top;
 }
@@ -295,7 +296,7 @@ function build() {
   const job = h("div", { class: "song-job glass", role: "status", hidden: true });
   const list = h("div", { class: "song-list scroll" });
   list.addEventListener("scroll", () => { if (local.searching && list.scrollTop + list.clientHeight > list.scrollHeight - 500) find(true); }, { passive: true });
-  const main = h("div", { class: "song-main" }, job, h("div", { class: "song-top" }, h("label", { class: "search" }, ic("magnifying-glass", 19), input), leave), sources, list);
+  const main = h("div", { class: "song-main" }, job, h("div", { class: "song-top" }, h("label", { class: "search" }, ic("magnifying-glass", 19), input), h("button", { class: "ai-open", "aria-label": "AI 点歌", title: "AI 点歌", onclick: openAi }, littleFlake(), "AI"), leave), sources, list);
   const gate = h("div", { class: "song-gate" });
   page = { input, sources, job, list, main, gate };
   $("songPage").append(main, gate);

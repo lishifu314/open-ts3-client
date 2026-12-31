@@ -139,7 +139,7 @@ test("what is told while nobody looks", async (t) => {
   await b.sendMessage("还在吗");
   await until(() => heard.length === 4);
   assert.deepEqual([heard[3].notify, heard[3].quiet], [false, true]);
-  const told = () => lines.filter((n) => n.kind !== "state");
+  const told = () => lines.filter((n) => !["state", "song"].includes(n.kind));
   await until(() => told().length === 3, "the phone's service hears all but the last");
   assert.deepEqual(told().map((n) => n.id), [1, 2, 3]);
   await a.setMute({ input: true });

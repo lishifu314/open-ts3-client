@@ -45,6 +45,7 @@ import { ACTIONS, OWN_PERMISSIONS, REGULAR_GROUP } from "./ts3-actions.mjs";
 import { explainError, isRefusal } from "./ts3-errors.mjs";
 import { Updates } from "./updates.mjs";
 import { Alerts } from "./alerts.mjs";
+import { NowPlaying } from "./now-playing.mjs";
 import { OUR_MARK } from "./client-words.mjs";
 
 const MAX_LOGS = 200;
@@ -186,6 +187,7 @@ export class GuiController {
     this.channelPasswords = new Map(); // channel id -> password that let us in
     this.homeChannel = 0; // where we are, to return there after a dropped connection
     this.listeners = new Set();
+    this.playing = new NowPlaying(this);
     this.broadcastTimer = null;
     this.refreshTimer = null;
     this.lastStatsBroadcast = 0;

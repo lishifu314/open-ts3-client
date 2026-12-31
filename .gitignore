@@ -13,3 +13,4 @@ docs/impl-notes.md
 *.aab
 *.keystore
 *.jks
+__pycache__/

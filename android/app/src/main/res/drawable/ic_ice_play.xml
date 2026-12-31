@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- scripts/make-android-art.py -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="24dp" android:height="24dp" android:viewportWidth="24" android:viewportHeight="24">
+    <path android:fillColor="#FFFFFFFF"
+        android:pathData="M8.8 4.2Q7.2 3.8000000000000003 7.2 5.800000000000001V18.2Q7.2 20.2 8.8 19.8Q9.200000000000001 19.7 9.8 19.3L18.8 13.5Q20 12.7 20 12.0Q20 11.3 18.8 10.5L9.8 4.7Q9.200000000000001 4.3 8.8 4.2Z" />
+</vector>

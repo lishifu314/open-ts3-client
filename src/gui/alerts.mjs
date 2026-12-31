@@ -12,7 +12,7 @@ const MAX_NAMES = 300;
 export const tellsAll = (settings, platform) => (settings.channelNotices || (platform === "android" ? "all" : "mine")) === "all";
 
 /** The song bots have a name that says so, or carry the song in it, with a note in front. */
-const isBot = (name, text) => /机器人|\bbot\b|bot$/i.test(name) || /^\s*[♪♫🎵🎶]/u.test(name) || /^\s*[♪♫🎵🎶]/u.test(text);
+export const isBot = (name, text) => /机器人|\bbot\b|bot$/i.test(name) || /^\s*[♪♫🎵🎶]/u.test(name) || /^\s*[♪♫🎵🎶]/u.test(text);
 
 /** One of the drawn stickers, by the name of its file. */
 const stickerOf = (text) => snowOf(splitQuote(text).body)?.[0] ?? "";
@@ -85,6 +85,7 @@ export class Alerts {
     return {
       kind: "state", phase: c.phase, room: on ? c._channelName(here) : "", server: c.client || c.activeProfile ? c._serverInfo().name : "",
       people: on ? c.snapshot.clients.filter((x) => Number(x.channelID) === here).length : 0,
+      who: on ? c.snapshot.clients.filter((x) => Number(x.channelID) === here && Number(x.type ?? 0) === 0).slice(0, 6).map((x) => ({ uid: x.uid ?? "", nick: x.nickname ?? "", avatar: x.avatar ?? "" })) : [],
       talking: Boolean(c.voice), muted: c.inputMuted || c.lacksMicrophone, sound: !c.outputMuted,
     };
   }

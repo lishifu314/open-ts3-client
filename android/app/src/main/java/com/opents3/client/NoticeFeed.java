@@ -94,9 +94,22 @@ final class NoticeFeed extends Thread {
         }
     }
 
+    /** What a button for the song does; everybody hears it. Null when it went well, else why not. Not on the main thread. */
+    static String song(String what, Object value) {
+        try {
+            return ask("/api/action/song-order", new JSONObject().put("what", what).putOpt("value", value));
+        } catch (JSONException e) {
+            return String.valueOf(e);
+        }
+    }
+
     private static boolean post(String path, JSONObject body) {
+        return ask(path, body) == null;
+    }
+
+    private static String ask(String path, JSONObject body) {
         String url = NodeRuntime.url();
-        if (url == null) return false;
+        if (url == null) return "TSnow 没有在运行";
         HttpURLConnection c = null;
         try {
             c = (HttpURLConnection) new URL(url + path).openConnection();
@@ -108,10 +121,13 @@ final class NoticeFeed extends Thread {
             try (OutputStream out = c.getOutputStream()) {
                 out.write(body.toString().getBytes(StandardCharsets.UTF_8));
             }
-            return c.getResponseCode() == 200;
+            if (c.getResponseCode() == 200) return null;
+            try (BufferedReader in = new BufferedReader(new InputStreamReader(c.getErrorStream(), StandardCharsets.UTF_8))) {
+                return new JSONObject(in.readLine()).optString("error", "没有成功");
+            }
         } catch (Exception e) {
             Log.w(TAG, path + ": " + e);
-            return false;
+            return "没有成功，再试一次";
         } finally {
             if (c != null) c.disconnect();
         }
