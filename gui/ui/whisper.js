@@ -1,5 +1,5 @@
 // Whispering to one person, and the button that is held to talk or to whisper.
-import { S, act, api, changed, clientById, clientByUid, forget, h, ic, render } from "./core.js";
+import { S, act, api, changed, clientById, clientByUid, forget, h, ic, nameOf, render } from "./core.js";
 import { fail, toast } from "./overlay.js";
 import { openPrivate } from "./shell.js";
 import { privateMode } from "./talk.js";
@@ -14,9 +14,9 @@ export function renderWhisper() {
   const target = S.state.whisper;
   const person = target?.clientIDs.length ? clientById(target.clientIDs[0]) : null;
   bar.hidden = !person;
-  if (!person || !changed("whisper", [person.nickname, whisperLocked])) return;
+  if (!person || !changed("whisper", [nameOf(person), whisperLocked])) return;
   bar.replaceChildren(
-    h("div", { class: "whisper-text" }, h("b", {}, `正在对${person.nickname}密语`), h("small", {}, whisperLocked ? "频道里其他人听不到，点右边结束" : "频道里其他人听不到，松开结束"), h("span", { class: "wave", "aria-hidden": "true" }, Array.from({ length: 20 }, () => h("i")))),
+    h("div", { class: "whisper-text" }, h("b", {}, `正在对${nameOf(person)}密语`), h("small", {}, whisperLocked ? "频道里其他人听不到，点右边结束" : "频道里其他人听不到，松开结束"), h("span", { class: "wave", "aria-hidden": "true" }, Array.from({ length: 20 }, () => h("i")))),
     h("button", { class: "whisper-stop", "aria-label": "结束密语", onclick: () => stopWhisper() }, ic("ear:fill", 34)));
 }
 

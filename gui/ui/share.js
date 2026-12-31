@@ -2,7 +2,7 @@
 // to each viewer directly. The backend (src/gui/screen-share.mjs) only carries
 // the messages that set the connections up; they arrive in onSignal().
 import { phoneState } from "./phone.js";
-import { S, act, avatar, changed, clientById, h, hereId, ic, iconButton, isPhone, people, render, setVoice } from "./core.js";
+import { S, act, avatar, changed, clientById, h, hereId, ic, iconButton, isPhone, nameOf as calledOf, people, render, setVoice } from "./core.js";
 import { addressKinds, connection, describeWith, gathered, useful, whyNot } from "./ice.js";
 import { card, fail, hint, line, openDialog, segmented, slider, toast, toggle } from "./overlay.js";
 import { PhonePeer, phoneCanShare, startPhone, stopPhone } from "./phone-share.js";
@@ -20,7 +20,7 @@ export const canShare = () => Boolean(S.state?.streams.supported && window.RTCPe
 export const sharingNow = () => Boolean(streams().mine);
 const streams = () => S.state?.streams ?? { list: [], mine: null, watching: [] };
 export const streamOf = (clientID) => streams().list.find((s) => s.clientID === clientID) ?? null;
-const nameOf = (clientID) => clientById(clientID)?.nickname ?? `客户端 ${clientID}`;
+const nameOf = (clientID) => calledOf(clientById(clientID)) || `客户端 ${clientID}`;
 
 /**
  * The server drops long command lines, and a browser's full list of codecs is
@@ -359,7 +359,7 @@ export function renderShareBar() {
   const { mine } = s;
   bar.hidden = !here.length && !mine;
   const phases = [...(sharing?.peers ?? [])].map(([viewer, peer]) => [viewer, peer.phase, peer.why]);
-  if (bar.hidden || !changed("shareBar", [here, mine, phases, people().map((c) => c.nickname), isPhone()])) return;
+  if (bar.hidden || !changed("shareBar", [here, mine, phases, people().map(calledOf), isPhone()])) return;
   bar.replaceChildren(...[
     mine ? h("div", { class: "share-row mine" }, ic("monitor:fill", 22), h("span", { class: "line-text" }, h("b", {}, "你在共享屏幕"), ...audience(phases)),
       h("button", { class: "pill hang-pill", onclick: stopSharing }, "停止")) : null,

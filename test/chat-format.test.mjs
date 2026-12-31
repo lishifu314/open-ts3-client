@@ -96,6 +96,8 @@ test("one line for lists and notifications", () => {
   assert.equal(previewText(link("周五.png")), "[图片]");
   assert.equal(previewText(link("周五.png"), true), "[图片] 周五.png");
   assert.equal(previewText(link("准星.zip")), "文件：准星.zip");
+  assert.equal(previewText(link("VID_2026.mp4")), "[视频]");
+  assert.equal(previewText(link("录屏.MOV"), true), "[视频] 录屏.MOV");
   assert.equal(previewText(link(`sticker-${HASH}.webp`, "/stickers", "表情")), "[表情]");
   assert.equal(previewText(snowText("哈哈")), "[哈哈]");
   const answer = withQuote({ name: "小明", text: "今晚几点" }, "九点");

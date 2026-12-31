@@ -1,6 +1,7 @@
 // Channel list, channel menu, and the form that creates or edits a channel.
-import { S, TILE_COLORS, TILE_ICONS, act, api, avatar, can, changed, channelById, channelLook, clientById, h, hereId, ic, isPhone, people, peopleIn, render, selfId, spacerText, tile } from "./core.js";
+import { S, TILE_COLORS, TILE_ICONS, act, api, avatar, can, changed, channelById, channelLook, clientById, h, hereId, ic, isPhone, nameOf, people, peopleIn, render, selfId, spacerText, tile } from "./core.js";
 import { ask, attempt, card, fail, group, hint, line, onHold, openDialog, openMenu, openRowMenu, segmented, slider, toast, toggle } from "./overlay.js";
+import { openMyCode } from "./scan.js";
 import { memberMenu, see } from "./people.js";
 import { openFiles } from "./files.js";
 import { openPermissions } from "./perms.js";
@@ -50,13 +51,13 @@ const level = () => h("span", { class: "lvl", "aria-hidden": "true" }, h("i"), h
 /** The row is a button itself, and a button cannot hold another one. */
 function watchChip(c) {
   const go = (e) => { e.stopPropagation(); e.preventDefault(); see(c); };
-  return h("span", { class: "watch-chip", role: "button", tabindex: "0", "aria-label": `看 ${c.nickname} 的屏幕`, onclick: go, onkeydown: (e) => { if (["Enter", " "].includes(e.key)) go(e); } }, ic("monitor-play:fill", 16), "观看");
+  return h("span", { class: "watch-chip", role: "button", tabindex: "0", "aria-label": `看 ${nameOf(c)} 的屏幕`, onclick: go, onkeydown: (e) => { if (["Enter", " "].includes(e.key)) go(e); } }, ic("monitor-play:fill", 16), "观看");
 }
 
 export function memberRow(c, size = 34) {
   const mine = c.id === selfId();
   const row = h("button", { class: "member", dataset: { member: c.id }, onclick: (e) => (mine ? null : memberMenu(c, e.currentTarget, e)) },
-    avatar(c, size), h("span", { class: "member-name" }, h("b", {}, c.nickname), mine ? h("small", {}, "我") : c.isAway && c.awayMessage ? h("small", {}, c.awayMessage) : null),
+    avatar(c, size), h("span", { class: "member-name" }, h("b", {}, nameOf(c)), mine ? h("small", {}, "我") : c.isAway && c.awayMessage ? h("small", {}, c.awayMessage) : null),
     h("span", { class: "member-state" }, streamOf(c.id) ? watchChip(c) : null, level(), statusIcons(c)));
   if (!mine) onHold(row, (e) => memberMenu(c, row, e));
   if (can("i_client_move_power") || mine) {
@@ -69,7 +70,7 @@ export function memberRow(c, size = 34) {
 function subtitle(ch, members) {
   if (ch.maxClients >= 0 && members.length && members.length < ch.maxClients) return `还差 ${ch.maxClients - members.length} 人`;
   const away = members.find((m) => m.isAway && m.awayMessage);
-  if (away) return `${away.nickname}：${away.awayMessage}`;
+  if (away) return `${nameOf(away)}：${away.awayMessage}`;
   if (ch.topic) return ch.topic;
   if (ch.hasPassword) return "需要密码";
   return members.length ? `${members.length} 人` : "空着";
@@ -135,7 +136,7 @@ export function renderChannels() {
     current.append(...nodes);
   };
   const seen = new Set();
-  const fits = (ch, members) => !query || ch.name.toLowerCase().includes(query) || members.some((m) => m.nickname.toLowerCase().includes(query));
+  const fits = (ch, members) => !query || ch.name.toLowerCase().includes(query) || members.some((m) => `${m.nickname} ${nameOf(m)}`.toLowerCase().includes(query));
   const walk = (ch, depth) => {
     if (seen.has(ch.id)) return;
     seen.add(ch.id);
@@ -202,6 +203,7 @@ export function channelMenu(ch, row, event, touch = false) {
     !here && inMine && can("i_client_move_power") ? { icon: "users-three", text: "把这边的人都带过去", run: () => moveEveryone(ch) } : null,
     { icon: "folder-open", text: "频道文件", run: () => openFiles(ch.id) },
     { icon: "info", text: "频道介绍", run: () => channelInfo(ch) },
+    { icon: "qr-code", text: "频道二维码", run: () => openMyCode(ch) },
     "-",
     can("b_channel_modify_name") ? { icon: "pencil-simple", text: "编辑频道", run: () => openChannelEditor(ch.id) } : null,
     can("b_channel_create_child") ? { icon: "folder-simple-plus", text: "新建子频道", run: () => openChannelEditor(0, ch.id) } : null,

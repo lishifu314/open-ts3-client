@@ -3,6 +3,7 @@ package com.opents3.client;
 import android.app.Activity;
 import android.os.Handler;
 import android.os.Looper;
+import android.util.Base64;
 import android.util.Log;
 import android.webkit.JavascriptInterface;
 import android.webkit.WebView;
@@ -73,6 +74,14 @@ final class PageBridge {
     @JavascriptInterface
     public int viewWidth() {
         return Math.round(gui.getWidth() / activity.getResources().getDisplayMetrics().density);
+    }
+
+    /* ---- gui/ui/scan.js ---- */
+
+    /** A PNG in base64 for the album, or for another app. */
+    @JavascriptInterface
+    public void picture(String name, String base64, boolean share) {
+        FileSaver.picture(activity, name, Base64.decode(base64, Base64.DEFAULT), share);
     }
 
     /* ---- gui/ui/phone-share.js ---- */

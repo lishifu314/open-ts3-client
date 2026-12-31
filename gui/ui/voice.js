@@ -1,5 +1,5 @@
 // The voice panel, the strip above the tabs, and the talk keys.
-import { S, act, api, avatar, changed, channelById, h, hereId, ic, iconButton, isPhone, isSpeaking, online, panelDocked, peopleIn, selfId, setVoice } from "./core.js";
+import { S, act, api, avatar, changed, channelById, h, hereId, ic, iconButton, isPhone, isSpeaking, nameOf, notesKey, online, panelDocked, peopleIn, selfId, setVoice } from "./core.js";
 import { attempt, fail, onHold, segmented, slider, toast } from "./overlay.js";
 import { keyName } from "./keys.js";
 import { memberMenu } from "./people.js";
@@ -109,12 +109,12 @@ export function renderPanel() {
   p.stats.textContent = !v.active ? "语音没开" : [`${st?.codec ?? "Opus"} ${Math.round(st?.bitrateKbps ?? 0)} kbps`, S.state.self?.pingMs != null ? `${Math.round(S.state.self.pingMs)} ms` : "", loss >= 0.1 ? `丢包 ${loss.toFixed(1)}%` : ""].filter(Boolean).join(" · ");
   p.stats.classList.toggle("warn", loss >= 3);
 
-  if (changed("voices", [S.state.streams.list, Boolean(S.state.streams.mine), members, v.inputMuted, v.outputMuted, v.active, isPhone()])) {
+  if (changed("voices", [S.state.streams.list, Boolean(S.state.streams.mine), members, v.inputMuted, v.outputMuted, v.active, isPhone(), notesKey()])) {
     p.list.replaceChildren(...members.map((c) => {
       const [text, icon, tone] = voiceState(c);
       const mine = c.id === selfId();
       const node = h("button", { class: "voice", dataset: { client: c.id }, onclick: (e) => { if (!mine) memberMenu(c, e.currentTarget, e); } },
-        avatar(c, isPhone() ? 76 : 42), h("span", { class: "voice-text" }, h("b", {}, c.nickname), h("small", { dataset: { idle: text } }, text)),
+        avatar(c, isPhone() ? 76 : 42), h("span", { class: "voice-text" }, h("b", {}, nameOf(c)), h("small", { dataset: { idle: text } }, text)),
         streamOf(c.id) || (mine && S.state.streams.mine) ? h("span", { class: "state ice shares", title: "在共享屏幕" }, ic("monitor:fill", 18)) : null,
         h("span", { class: `state ${tone}`, title: text }, ic(icon, 18)), h("span", { class: "lvl", "aria-hidden": "true" }, h("i"), h("i"), h("i"), h("i"), h("i")));
       if (!mine) onHold(node, (e) => memberMenu(c, node, e));
@@ -172,11 +172,11 @@ export function renderStrip() {
   }
   const v = S.state.voice;
   const talking = peopleIn(hereId()).filter((c) => isSpeaking(c.id));
-  const whispering = S.state.whispersIn.map((id) => S.state.clients.find((c) => c.id === id)?.nickname).filter(Boolean);
+  const whispering = S.state.whispersIn.map((id) => nameOf(S.state.clients.find((c) => c.id === id))).filter(Boolean);
   strip.dataset.state = !v.active ? "off" : v.inputMuted ? "muted" : "live";
   strip.classList.toggle("talking", talking.length > 0);
   strip.querySelector("b").textContent = channelById(hereId())?.name ?? "语音";
-  strip.querySelector("small").textContent = !v.active ? "语音没开" : whispering.length ? `${whispering[0]} 在对你密语` : talking.length ? `${talking.slice(0, 2).map((c) => c.nickname).join("、")} 正在说话` : v.inputMuted ? "你已闭麦" : "没有人说话";
+  strip.querySelector("small").textContent = !v.active ? "语音没开" : whispering.length ? `${whispering[0]} 在对你密语` : talking.length ? `${talking.slice(0, 2).map(nameOf).join("、")} 正在说话` : v.inputMuted ? "你已闭麦" : "没有人说话";
   if (!changed("strip", [v.active, v.inputMuted, v.outputMuted])) return;
   const set = (cls, icon, label) => { const b = strip.querySelector(cls); b.replaceChildren(ic(icon, 21)); b.setAttribute("aria-label", label); b.title = label; };
   set(".strip-mic", v.active && !v.inputMuted ? "microphone:fill" : "microphone-slash:fill", !v.active ? "打开语音" : v.inputMuted ? "打开麦克风" : "闭麦");

@@ -4,6 +4,7 @@ import android.os.Handler;
 import android.os.Looper;
 import android.util.Log;
 
+import org.json.JSONException;
 import org.json.JSONObject;
 
 import java.io.BufferedReader;
@@ -14,8 +15,8 @@ import java.net.URL;
 import java.nio.charset.StandardCharsets;
 
 /**
- * Listens to the backend for what a person wants to know (GET /api/alerts, one
- * JSON object a line). It belongs to the service: the page may be asleep or
+ * Listens to the backend for what a person wants to know, and for where we are
+ * (GET /api/alerts, one JSON object a line). It belongs to the service: the page may be asleep or
  * gone while the app is in the background, this is not.
  */
 final class NoticeFeed extends Thread {
@@ -74,14 +75,31 @@ final class NoticeFeed extends Thread {
 
     /** A message from the answer field of a banner. Not on the main thread. */
     static boolean send(String uid, String text) {
+        boolean room = "#".equals(uid);
+        try {
+            JSONObject body = new JSONObject().put("text", text);
+            if (!room) body.put("uid", uid);
+            return post(room ? "/api/message" : "/api/action/private-message", body);
+        } catch (JSONException e) {
+            return false;
+        }
+    }
+
+    /** The microphone, from the button of the standing notification. Not on the main thread. */
+    static void mute(boolean on) {
+        try {
+            post("/api/mute", new JSONObject().put("input", on));
+        } catch (JSONException e) {
+            // cannot happen
+        }
+    }
+
+    private static boolean post(String path, JSONObject body) {
         String url = NodeRuntime.url();
         if (url == null) return false;
         HttpURLConnection c = null;
         try {
-            boolean room = "#".equals(uid);
-            JSONObject body = new JSONObject().put("text", text);
-            if (!room) body.put("uid", uid);
-            c = (HttpURLConnection) new URL(url + (room ? "/api/message" : "/api/action/private-message")).openConnection();
+            c = (HttpURLConnection) new URL(url + path).openConnection();
             c.setRequestMethod("POST");
             c.setDoOutput(true);
             c.setConnectTimeout(3000);
@@ -92,7 +110,7 @@ final class NoticeFeed extends Thread {
             }
             return c.getResponseCode() == 200;
         } catch (Exception e) {
-            Log.w(TAG, "answer not sent: " + e);
+            Log.w(TAG, path + ": " + e);
             return false;
         } finally {
             if (c != null) c.disconnect();

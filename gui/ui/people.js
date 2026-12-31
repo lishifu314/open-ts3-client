@@ -1,5 +1,5 @@
 // What can be done with one person: menu, groups, move, kick, ban, details.
-import { S, act, avatar, can, channelById, channelLook, clientById, duration, h, hereId, ic, isPhone, selfId, spacerText, tile } from "./core.js";
+import { S, act, avatar, can, channelById, channelLook, clientById, duration, h, hereId, ic, isPhone, nameOf, noteOf, selfId, spacerText, tile } from "./core.js";
 import { ask, attempt, card, group, hint, line, openDialog, openMenu, slider, toggle } from "./overlay.js";
 import { childrenIndex } from "./channels.js";
 import { openKeyCreate, openPermissions } from "./perms.js";
@@ -32,6 +32,12 @@ function volumeRow(c) {
   const value = h("span", { class: "volume-value" }, `${start}%`);
   return h("div", { class: "volume-row", title: "只改变你听到的大小" }, ic("speaker-high:fill", 20),
     slider({ min: 0, max: 200, step: 5, value: start, mark: 100, label: `${c.nickname}的音量，只对你有效`, oninput: (v) => { value.textContent = `${v}%`; }, onchange: attempt((v) => act("contact", { uid: c.uid, name: c.nickname, volume: v })) }), value);
+}
+
+/** What we call someone, only here. Empty takes it away. */
+export async function editNote({ uid, nickname }) {
+  const note = await ask({ title: `给 ${nickname} 加备注`, text: "只有你看得到，叫他和回复他时还是用他的昵称。", ok: "保存", input: { value: noteOf(uid), placeholder: nickname, max: 30 } });
+  if (note !== false) await attempt(() => act("contact", { uid, name: nickname, note: note.trim() }))();
 }
 
 const talkNeeded = (c) => (channelById(c.channelID)?.neededTalkPower ?? 0) > c.talkPower;
@@ -105,9 +111,10 @@ export function see(c) {
   watch(streamOf(c.id));
 }
 
-export function memberMenu(c, anchor, event = null) {
+/** `find` searches the open conversation with this one. */
+export function memberMenu(c, anchor, event = null, { find = null } = {}) {
   if (c.id === selfId()) return;
-  if (isPhone()) return void memberSheet(c);
+  if (isPhone()) return void memberSheet(c, find);
   const small = h("small", { dataset: { short: "1" } }, `在 ${channelById(c.channelID)?.name ?? "别的频道"}`);
   subtitleOf(c, small);
   const groupItems = () => [
@@ -117,7 +124,7 @@ export function memberMenu(c, anchor, event = null) {
   const channelGroupItems = () => channelGroups().map((g) => ({ tile: tile(groupLook(g.name, true), 28), text: g.name, checked: c.channelGroupID === g.id, run: () => setChannelGroup(c, g) }));
   const r = anchor?.getBoundingClientRect();
   openMenu([
-    h("div", { class: "menu-head" }, avatar(c, 36), h("div", {}, h("b", {}, c.nickname), small)),
+    h("div", { class: "menu-head" }, avatar(c, 36), h("div", {}, h("b", {}, nameOf(c)), small)),
     "-",
     streamOf(c.id) ? { icon: "monitor-play", text: "看他的屏幕", run: () => see(c) } : null,
     c.uid ? { icon: "chat-circle-dots", text: "私聊", run: () => openPrivate(c.uid, c.nickname) } : null,
@@ -127,6 +134,7 @@ export function memberMenu(c, anchor, event = null) {
     "-",
     volumeRow(c),
     { icon: "speaker-slash", text: "只对我静音", checked: c.isMuted, run: () => actions.mute(c) },
+    c.uid ? { icon: "pencil-simple", text: "备注", hint: noteOf(c.uid), run: () => editNote(c) } : null,
     c.uid ? { icon: "bell", text: "他的消息提醒我", checked: !S.state.contacts[c.uid]?.quiet, run: () => actions.quiet(c) } : null,
     c.uid ? { icon: "star", text: "好友", checked: Boolean(S.state.contacts[c.uid]?.friend), run: () => actions.friend(c) } : null,
     talkNeeded(c) || c.isTalker ? { icon: "microphone", text: "允许说话", checked: c.isTalker, run: () => actions.talker(c) } : null,
@@ -143,16 +151,16 @@ export function memberMenu(c, anchor, event = null) {
   ], { cls: "person", ...(event?.clientX ? { x: event.clientX, y: event.clientY } : { x: (r?.right ?? 200) - 40, y: r?.top ?? 100 }) });
 }
 
-function memberSheet(c) {
+function memberSheet(c, find = null) {
   const small = h("p", { class: "quiet" }, `在 ${channelById(c.channelID)?.name ?? "别的频道"}${c.isAway ? "，离开" : ""}`);
   subtitleOf(c, small);
   const big = (icon, text, tone, run) => h("button", { class: `big-action glass ${tone}`, onclick: () => { dialog.close(); run(); } }, ic(`${icon}:fill`, 26), text);
   const go = (props, run) => line({ ...props, onclick: () => { dialog.close(); run(); } });
   const chips = groupsOf(c).map((g) => { const [icon, color] = groupLook(g.name); return h("span", { class: "tag", dataset: { color } }, ic(`${icon}:fill`, 15), g.name); });
   const dialog = openDialog({
-    title: c.nickname, sheet: true, cls: "person-sheet", width: 420,
+    title: nameOf(c), sheet: true, cls: "person-sheet", width: 420,
     body: [
-      h("div", { class: "person-head" }, avatar(c, 84), h("div", {}, h("h2", {}, c.nickname), small, h("div", { class: "tags" }, chips))),
+      h("div", { class: "person-head" }, avatar(c, 84), h("div", {}, h("h2", {}, nameOf(c)), noteOf(c.uid) ? h("p", { class: "quiet" }, `昵称 ${c.nickname}`) : null, small, h("div", { class: "tags" }, chips))),
       h("div", { class: "big-actions" },
         c.uid ? big("chat-circle-dots", "私聊", "sky", () => openPrivate(c.uid, c.nickname)) : null,
         can("i_client_whisper_power") && c.uid ? big("ear", "密语", "lilac", () => lockWhisper(c)) : null,
@@ -160,11 +168,14 @@ function memberSheet(c) {
         can("i_client_move_power") ? big("arrows-left-right", "移到频道", "mint", () => pickChannel(c)) : null),
       streamOf(c.id) ? h("button", { class: "pill primary wide", onclick: () => { dialog.close(); see(c); } }, ic("monitor-play:fill", 21), "看他的屏幕") : null,
       card(volumeRow(c)),
+      c.uid ? card(
+        find ? go({ left: ic("magnifying-glass", 24), text: "搜索聊天记录", more: true }, find) : null,
+        go({ left: ic("pencil-simple", 24), text: "备注", value: noteOf(c.uid) || "没有写", more: true }, () => editNote(c)),
+        line({ left: ic("star", 24), text: "好友", right: toggle(Boolean(S.state.contacts[c.uid]?.friend), "好友", () => actions.friend(c)) }),
+        line({ left: ic("bell", 24), text: "他的消息提醒我", right: toggle(!S.state.contacts[c.uid]?.quiet, "他的消息提醒我", () => actions.quiet(c)) })) : null,
       card(
         canGroup() ? go({ left: ic("shield-check", 24), text: "给权限", value: groupsOf(c).map((g) => g.name).join("、"), more: true }, () => openGroups(c)) : null,
         line({ left: ic("speaker-slash", 24), text: "只对我静音", right: toggle(c.isMuted, "只对我静音", () => actions.mute(c)) }),
-        c.uid ? line({ left: ic("bell", 24), text: "他的消息提醒我", right: toggle(!S.state.contacts[c.uid]?.quiet, "他的消息提醒我", () => actions.quiet(c)) }) : null,
-        c.uid ? line({ left: ic("star", 24), text: "好友", right: toggle(Boolean(S.state.contacts[c.uid]?.friend), "好友", () => actions.friend(c)) }) : null,
         talkNeeded(c) || c.isTalker ? line({ left: ic("microphone", 24), text: "允许说话", right: toggle(c.isTalker, "允许说话", () => actions.talker(c)) }) : null,
         go({ left: ic("info", 24), text: "详细信息", more: true }, () => showInfo(c)),
         go({ left: ic("warning-circle", 24), text: "投诉", more: true }, () => actions.complain(c))),
@@ -176,9 +187,26 @@ function memberSheet(c) {
   });
 }
 
+/** Someone who is not online: { uid, nickname, avatar }. */
+export function openContact(who, { find = null } = {}) {
+  const go = (props, run) => line({ ...props, onclick: () => { dialog.close(); run(); } });
+  const dialog = openDialog({
+    title: nameOf(who), sheet: true, cls: "person-sheet", width: 420,
+    body: [
+      h("div", { class: "person-head" }, avatar({ ...who, nickname: nameOf(who) }, 84), h("div", {}, h("h2", {}, nameOf(who)), noteOf(who.uid) ? h("p", { class: "quiet" }, `昵称 ${who.nickname}`) : null, h("p", { class: "quiet" }, "不在线"))),
+      card(
+        find ? go({ left: ic("magnifying-glass", 24), text: "搜索聊天记录", more: true }, find) : null,
+        go({ left: ic("pencil-simple", 24), text: "备注", value: noteOf(who.uid) || "没有写", more: true }, () => editNote(who)),
+        line({ left: ic("star", 24), text: "好友", right: toggle(Boolean(S.state.contacts[who.uid]?.friend), "好友", () => actions.friend(who)) }),
+        line({ left: ic("bell", 24), text: "他的消息提醒我", right: toggle(!S.state.contacts[who.uid]?.quiet, "他的消息提醒我", () => actions.quiet(who)) })),
+      group("唯一标识", card(h("p", { class: "code selectable" }, who.uid))),
+    ],
+  });
+}
+
 function pickChannel(c) {
   const dialog = openDialog({
-    title: `把 ${c.nickname} 移到`, sheet: true, width: 420,
+    title: `把 ${nameOf(c)} 移到`, sheet: true, width: 420,
     body: card(channelChoices(c).map(([ch, depth]) => {
       const row = line({ left: tile(channelLook(ch), 38), text: ch.name, sub: ch.id === hereId() ? "你在这里" : "", onclick: () => { dialog.close(); actions.move(c, ch.id); } });
       row.style.paddingLeft = `${14 + Math.min(depth, 3) * 18}px`;
@@ -187,9 +215,14 @@ function pickChannel(c) {
   });
 }
 
+/** "CN" -> "中国" */
+function regionName(code) {
+  try { return /^[A-Z]{2}$/.test(code) ? new Intl.DisplayNames(["zh-CN"], { type: "region" }).of(code) : ""; } catch { return code; }
+}
+
 async function showInfo(c) {
   const body = h("div", { class: "stack-gap" }, hint("正在读取…"));
-  const dialog = openDialog({ title: c.nickname, sub: groupsOf(c).map((g) => g.name).join("、"), body, width: 460, sheet: true });
+  const dialog = openDialog({ title: nameOf(c), sub: groupsOf(c).map((g) => g.name).join("、"), body, width: 460, sheet: true });
   try {
     const { info } = await act("client-info", { clientID: c.id });
     const row = (text, value) => (value ? line({ text, value: String(value) }) : null);
@@ -197,7 +230,7 @@ async function showInfo(c) {
     body.replaceChildren(
       ...[info.description ? card(h("p", { class: "description selectable" }, info.description)) : null,
         card(row("连接了", info.connectedMs ? duration(info.connectedMs) : ""), row("没说话", info.idleMs > 60000 ? duration(info.idleMs) : ""), row("延迟", info.pingMs !== null ? `${info.pingMs} ms${info.loss ? `，丢包 ${info.loss}%` : ""}` : ""),
-          row("客户端", [info.version, info.platform].filter(Boolean).join("，")), row("国家", info.country), row("第一次来", info.createdAt ? day(info.createdAt) : ""), row("来过", info.connections ? `${info.connections} 次` : ""))].filter(Boolean),
+          row("客户端", info.client), row("地区", regionName(info.country)), row("第一次来", info.createdAt ? day(info.createdAt) : ""), row("来过", info.connections ? `${info.connections} 次` : ""))].filter(Boolean),
       group("唯一标识", card(h("p", { class: "code selectable" }, info.uid || "看不到"))));
   } catch (error) {
     body.replaceChildren();

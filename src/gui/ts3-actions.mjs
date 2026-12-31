@@ -64,6 +64,7 @@ import {
   usePrivilegeKey,
 } from "@honeybbq/teamspeak";
 import { getChannelDescription, muteClients, unmuteClients } from "@honeybbq/teamspeak/client";
+import { clientWords } from "./client-words.mjs";
 import { dropAvatar, listFolder, makeFolder, moveFile, removeFile, usesS3 } from "./file-store.mjs";
 import { explainShare } from "./screen-share.mjs";
 import { describe, fileName, readSound, removeServerSound, renameServerSound, serverSounds, shareSound } from "./sounds.mjs";
@@ -349,8 +350,7 @@ export const ACTIONS = {
         uid: entry.uid ?? props.client_unique_identifier ?? "",
         databaseID: Number(entry.databaseID ?? props.client_database_id ?? 0),
         description: props.client_description ?? entry.description ?? "",
-        version: String(props.client_version ?? entry.version ?? "").replace(/\s*\[.*$/, ""),
-        platform: props.client_platform ?? entry.platform ?? "",
+        client: clientWords({ version: props.client_version ?? entry.version, platform: props.client_platform ?? entry.platform, metaData: props.client_meta_data ?? entry.metaData }),
         country: props.client_country ?? entry.country ?? "",
         createdAt: Number(props.client_created) ? Number(props.client_created) * 1000 : null,
         connections: Number(props.client_totalconnections) || null,

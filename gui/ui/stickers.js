@@ -79,8 +79,8 @@ const drawings = {
   },
   snow: () => [h("div", { class: "sticker-grid" }, SNOW.map(([file, name]) => {
     // Still until the mouse is on it: two dozen at once are too much for a phone.
-    const node = tile({ onclick: () => sendSticker(() => snowText(name), node) }, snowSrc(file, false), name);
-    for (const [type, moving] of [["pointerenter", true], ["pointerleave", false]]) node.addEventListener(type, (e) => { if (e.pointerType === "mouse") node.firstChild.src = snowSrc(file, moving); });
+    const node = tile({ onclick: () => sendSticker(() => snowText(name), node) }, snowSrc(file), name);
+    for (const [type, moving] of [["pointerenter", true], ["pointerleave", false]]) node.addEventListener(type, (e) => { if (e.pointerType === "mouse") node.firstChild.src = snowSrc(file, moving ? "on" : ""); });
     return node;
   }))],
   mine: () => [

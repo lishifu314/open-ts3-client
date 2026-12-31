@@ -158,6 +158,11 @@ export class StandIn {
     return [...this.people.values()].map((c) => ({ clid: c.id, cid: c.channelID, client_database_id: c.databaseID, client_nickname: c.nickname, client_type: 0, client_unique_identifier: c.uid }));
   }
 
+  clientinfo(p) {
+    const c = this.people.get(Number(p.clid)) ?? [...this.people.values()].find((x) => Number(x.id) === Number(p.clid));
+    return [{ client_unique_identifier: c.uid, client_nickname: c.nickname, client_version: "3.?.? [Build: 5680278000]", client_platform: "Windows", client_country: "CN", client_meta_data: c.metaData ?? "", client_totalconnections: 12, client_created: 1_780_000_000 }];
+  }
+
   channellist() {
     return [...this.channels.values()].map((c) => ({ cid: c.id, pid: c.parentID, channel_order: c.order, channel_name: c.name, channel_topic: c.topic ?? "", channel_flag_password: Boolean(c.password), channel_maxclients: c.maxClients ?? -1, channel_codec: c.codec ?? 4, channel_codec_quality: c.codecQuality ?? 6 }));
   }
@@ -174,6 +179,7 @@ export class StandIn {
   clientpoke(p, me) { this.clients.get(Number(p.clid)).emit("poked", { invokerID: me.id, invokerUID: me.uid, invokerName: me.nickname, message: p.msg }); }
 
   clientupdate(p, me) {
+    if (p.client_meta_data !== undefined) me.metaData = p.client_meta_data;
     if (p.client_nickname !== undefined) me.nickname = p.client_nickname;
     if (p.client_away !== undefined) { me.isAway = Boolean(p.client_away); me.awayMessage = p.client_away_message; }
     if (p.client_flag_avatar !== undefined) me.avatar = p.client_flag_avatar;

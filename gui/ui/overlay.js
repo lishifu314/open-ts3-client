@@ -148,19 +148,6 @@ export function ask({ title, text = "", ok = "好", danger = false, input = null
   });
 }
 
-/** A picture from the chat, as large as the window; a double tap shows it in its own size. */
-export function openPicture({ src, href, name }) {
-  const img = h("img", { src, alt: name });
-  const pane = h("div", { class: "picture-pane" }, img);
-  img.addEventListener("dblclick", () => pane.classList.toggle("real"));
-  const dialog = openDialog({
-    title: name, cls: "picture-view", width: 1400,
-    action: h("a", { class: "round", href, download: name, title: "保存", "aria-label": "保存图片" }, ic("download-simple", 21)),
-    body: pane,
-  });
-  pane.addEventListener("click", (e) => { if (e.target === pane) dialog.close(); });
-}
-
 /* ---------------- menus ---------------- */
 
 let menuState = null; // { nodes, scrim, host, raised, release }

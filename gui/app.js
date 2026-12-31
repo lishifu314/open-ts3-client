@@ -5,7 +5,7 @@ import { BrowserAudio } from "./browser-audio.js";
 import { MusicHost } from "./music-host.js";
 import { S, api, avatar, changed, clientById, h, hereId, ic, iconButton, isPhone, onRender, online, panelDocked, render, selfId, setVoice } from "./ui/core.js";
 import { closeTop, fail, openMenu, overlayOpen, toast } from "./ui/overlay.js";
-import { closeExtras, countUnread, privateUnread, renderChat, renderPrivateList, wireChat } from "./ui/chat.js";
+import { closeExtras, countUnread, newPrivate, privateUnread, renderChat, renderPrivateList, wireChat } from "./ui/chat.js";
 import { openChannelEditor, renderChannels } from "./ui/channels.js";
 import { openFiles } from "./ui/files.js";
 import { renderLogin, syncLoginSwitches, wireLogin } from "./ui/login.js";
@@ -15,6 +15,7 @@ import { openPanel, openPrivate, setPage, showChat } from "./ui/shell.js";
 import { onSignal, forgetShares, renderShareBar, renderStage, resetShares, wireStage } from "./ui/share.js";
 import { onAlert, renderAlerts } from "./ui/alerts.js";
 import { renderPhone } from "./ui/phone.js";
+import { openMyCode, openScan, renderLinks } from "./ui/scan.js";
 import { renderSounds } from "./ui/sounds.js";
 import { stripHere, wireStrip } from "./ui/strips.js";
 import { renderPages, wireSwipes } from "./ui/swipe.js";
@@ -77,6 +78,12 @@ function serverMenu(e) {
     { icon: "info", text: "诊断和日志", run: openDiagnostics },
     "-", { icon: "sign-out", text: "断开连接", danger: true, run: disconnect },
   ], { x: r.left, y: r.bottom + 8 });
+}
+
+/** What is new here, and the codes. */
+function plusMenu(e, first, code) {
+  const r = e.currentTarget.getBoundingClientRect();
+  openMenu([first, { icon: "scan", text: "扫一扫", run: openScan }, { icon: "qr-code", ...code }], { x: r.right - 190, y: r.bottom + 8 });
 }
 
 /* ---------------- song requests ---------------- */
@@ -187,6 +194,7 @@ function renderAll() {
   renderNotices();
   renderAlerts();
   renderPhone();
+  renderLinks();
   renderUpdate();
   renderPages();
   renderMusic(); // after the pages: it depends on whether they move
@@ -229,7 +237,9 @@ function wire() {
   if (window.desktop?.titleBar) document.body.dataset.titlebar = "1";
   for (const node of document.querySelectorAll("[data-ic]")) node.prepend(ic(node.dataset.ic, Number(node.dataset.size) || 22));
   $("serverMenu").addEventListener("click", serverMenu);
-  for (const button of document.querySelectorAll(".new-channel")) button.addEventListener("click", () => openChannelEditor());
+  for (const button of document.querySelectorAll(".new-channel")) button.addEventListener("click", (e) => plusMenu(e, { icon: "folder-simple-plus", text: "创建频道", run: () => openChannelEditor() }, { text: "频道二维码", run: () => openMyCode({ id: hereId() }) }));
+  $("newPrivate").addEventListener("click", (e) => plusMenu(e, { icon: "chat-circle-dots", text: "发起私聊", run: newPrivate }, { text: "我的二维码", run: () => openMyCode() }));
+  for (const button of document.querySelectorAll(".scan-open")) button.addEventListener("click", openScan);
   $("railMe").addEventListener("click", () => goTo("me"));
   $("scrim").addEventListener("click", () => openPanel(false));
   $("musicRetry").addEventListener("click", () => music.reload());

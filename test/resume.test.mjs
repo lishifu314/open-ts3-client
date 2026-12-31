@@ -115,6 +115,9 @@ test("what is told while nobody looks", async (t) => {
   const feed = await fetch(`${gui.url}/api/alerts`);
   const lines = [];
   (async () => { try { for await (const part of feed.body) lines.push(...new TextDecoder().decode(part).split("\n").filter(Boolean).map((x) => JSON.parse(x))); } catch { /* closed */ } })();
+  const states = () => lines.filter((n) => n.kind === "state");
+  await until(() => states().at(-1)?.people === 2, "the feed begins with where we are, and follows");
+  assert.deepEqual([states().at(-1).phase, states().at(-1).room, states().at(-1).people, states().at(-1).talking], ["connected", "大厅", 2, false]);
 
   await b.sendMessage("大家好");
   await b.sendMessage("@小雪 来一局");
@@ -125,6 +128,7 @@ test("what is told while nobody looks", async (t) => {
   await b.sendMessage("[雪花 哈哈]");
   await until(() => heard.length === 2);
   assert.deepEqual([heard[1].kind, heard[1].title, heard[1].text], ["channel", "阿泽", "[哈哈]"]);
+  assert.deepEqual([heard[1].sticker, heard[1].nick, heard[1].face, heard[0].sticker], ["haha", "阿泽", b.getState().self.uid, ""], "whose face, and which picture");
 
   await b.action("private-message", { uid: a.client.uid ?? a.getState().self.uid, text: "在吗" });
   await until(() => heard.length === 3);
@@ -135,8 +139,11 @@ test("what is told while nobody looks", async (t) => {
   await b.sendMessage("还在吗");
   await until(() => heard.length === 4);
   assert.deepEqual([heard[3].notify, heard[3].quiet], [false, true]);
-  await until(() => lines.length === 3, "the phone's service hears all but the last");
-  assert.deepEqual(lines.map((n) => n.id), [1, 2, 3]);
+  const told = () => lines.filter((n) => n.kind !== "state");
+  await until(() => told().length === 3, "the phone's service hears all but the last");
+  assert.deepEqual(told().map((n) => n.id), [1, 2, 3]);
+  await a.setMute({ input: true });
+  await until(() => states().at(-1).muted, "the button of the notification turns");
 
   // Someone who is silenced: only a call by name comes. Bots are silent from the start.
   await a.setVoice({ notify: true, sounds: true });
@@ -148,7 +155,13 @@ test("what is told while nobody looks", async (t) => {
   assert.equal(heard[4].text, "@小雪 这个听得到");
   a.action("contact", { uid: heard[2].uid, quiet: false });
   assert.equal(a.store.data.contacts[heard[2].uid], undefined, "nothing left to remember");
-  for (const [name, comes] of [["点歌机器人", false], ["Music Bot", false], ["TS3AudioBot", false], ["Bottle", true], ["罗伯特", true]]) {
+  a.action("contact", { uid: heard[2].uid, note: "泽哥" });
+  await b.sendMessage("现在呢");
+  await until(() => heard.length === 6);
+  assert.deepEqual([heard[5].title, heard[5].who, heard[5].nick], ["泽哥", "泽哥", "阿泽"], "by the name that we gave him");
+  a.action("contact", { uid: heard[2].uid, note: "  " });
+  assert.equal(a.store.data.contacts[heard[2].uid], undefined);
+  for (const [name, comes] of [["♪ 遇见 - 孙燕姿", false], ["点歌机器人", false], ["Music Bot", false], ["TS3AudioBot", false], ["Bottle", true], ["罗伯特", true]]) {
     const before = heard.length;
     a.alerts.channel(name, "someone0", "正在播放");
     assert.equal(heard.length > before, comes, name);

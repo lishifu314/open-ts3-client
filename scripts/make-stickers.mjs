@@ -2,8 +2,11 @@
 // snowflake with six rounded tips, which are its ears, arms and feet.
 //   node scripts/make-stickers.mjs
 //
-// By itself every file is a still picture. With "#go" in the address it moves,
-// by CSS inside the SVG, a few times, and then rests as the still one.
+// By itself every file is a still picture. With "#go" in the address it moves a
+// few times, by CSS inside the SVG, and then rests as the still one; with "#on"
+// it goes on. It does not ask whether the system wants less motion: phones say so
+// whenever they save power, and who is sent a waving snowflake wants to see it
+// wave. Whether they move at all is a setting (gui/ui/bbcode.js).
 import fs from "node:fs";
 
 const GLYPHS = JSON.parse(fs.readFileSync(new URL("./sticker-captions.json", import.meta.url), "utf8"));
@@ -107,22 +110,25 @@ const word = (text, x, y, size, color, turn = 0) => `<g transform="translate(${x
 const defs = `<linearGradient id="b" gradientUnits="userSpaceOnUse" x1="78" y1="46" x2="172" y2="206"><stop offset="0" stop-color="#fff"/><stop offset=".48" stop-color="#e6f3ff"/><stop offset="1" stop-color="#a9d1ff"/></linearGradient>`;
 const base = `.edge{fill:${LINE};stroke:${LINE};stroke-linejoin:round}.fill{fill:url(#b)}.cap{fill:none;stroke-linecap:round;stroke-linejoin:round}.fill .cap{stroke:url(#b)}.rim{fill:#1f4f9f;stroke:#1f4f9f;stroke-width:21;stroke-linejoin:round}`;
 
-/** The rules for moving, only for "#go". Keyframes have no selector to change. */
+/** The rules for moving, only for "#go" and "#on". Keyframes have no selector to change. */
 function onGo(css) {
   let out = "";
+  const all = [];
   for (let at = 0; at < css.length;) {
     const open = css.indexOf("{", at);
     let end = open + 1;
     for (let depth = 1; depth; end += 1) depth += css[end] === "{" ? 1 : css[end] === "}" ? -1 : 0;
-    out += css[at] === "@" ? css.slice(at, end) : css.slice(at, open).split(",").map((s) => `#go:target ${s}`).join(",") + css.slice(open, end);
+    const names = css[at] === "@" ? [] : css.slice(at, open).split(",");
+    out += names.length ? names.map((s) => `:is(#go,#on):target ${s}`).join(",") + css.slice(open, end) : css.slice(at, end);
+    all.push(...names);
     at = end;
   }
-  return out;
+  return `${out}#on:target :is(${all.join(",")}){animation-iteration-count:infinite}`;
 }
 
 /** `rest` holds how it stands, `css` how it moves. */
 function picture(name, { content, css = "", extra = "", rest = "" }) {
-  const svg = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 240 240"><g id="go"><style>${base}${rest}${css ? `@media(prefers-reduced-motion:no-preference){${onGo(css)}}` : ""}</style><defs>${defs}${extra}</defs>${content}</g></svg>`;
+  const svg = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 240 240"><g id="on"><g id="go"><style>${base}${rest}${css ? onGo(css) : ""}</style><defs>${defs}${extra}</defs>${content}</g></g></svg>`;
   fs.writeFileSync(new URL(`../gui/stickers/${name}.svg`, import.meta.url), svg.replaceAll(/(\.\d)00\b/g, "$1"));
   return svg.length;
 }

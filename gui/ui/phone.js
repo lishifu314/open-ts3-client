@@ -81,7 +81,7 @@ export function phoneRows(dialogClosed) {
       STOPS.test(p.maker) ? line({ text: "自启动", sub: "这个牌子的手机要另外允许，不然后台会被关掉", right: h("span", { class: "allowed" }, "去打开"), onclick: () => shell().openPhone("autostart") }) : null,
       shell().setSteady ? line({ text: "后台防停", sub: "后台放一段听不见的声音，多费一点电", right: toggle(S.state.settings.steady, "后台防停", (on) => setVoice({ steady: on }).catch(fail)) }) : null),
     shell().notice ? tryRow(p) : null,
-    hint("用着的时候，通知栏里会一直有一条“语音客户端运行中”。它在，消息和语音就不断；点上面的“退出”才是真的关掉。"));
+    hint("用着的时候，通知栏里一直有一条，写着你在哪个频道，能直接闭麦。它在，消息和语音就不断；点上面的“退出”才是真的关掉。"));
   };
   watching.add(draw);
   draw();

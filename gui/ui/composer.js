@@ -1,7 +1,7 @@
 // The input under a conversation: text, files, what is being answered, and
 // calling people with @.
-import { S, act, api, avatar, bytes, changed, channelById, clientByUid, h, hereId, ic, iconButton, isPhone, render, selfId } from "./core.js";
-import { fail, hint, line, openDialog, toast } from "./overlay.js";
+import { S, act, api, avatar, bytes, changed, channelById, clientByUid, h, hereId, ic, iconButton, isPhone, noteOf, render, selfId } from "./core.js";
+import { fail, hint, line, openDialog, openMenu, toast } from "./overlay.js";
 import { fileLink, thumbOf } from "./bbcode.js";
 import { uploadTo } from "./files.js";
 import { EVERYONE, excerptOf, withQuote } from "./format.js";
@@ -149,6 +149,24 @@ export async function sendFiles(files) {
   }
 }
 
+/** One of the phone's own pickers: the album, the camera. */
+function choose(props) {
+  const input = h("input", { type: "file", hidden: true, ...props, onchange: () => { input.remove(); if (input.files.length) sendFiles([...input.files]); } });
+  input.addEventListener("cancel", () => input.remove());
+  document.body.append(input);
+  input.click();
+}
+
+function attach(e) {
+  if (!isPhone()) return void $("fileInput").click();
+  const r = e.currentTarget.getBoundingClientRect();
+  openMenu([
+    { icon: "images", text: "相册里的图片和视频", run: () => choose({ accept: "image/*,video/*", multiple: true }) },
+    { icon: "camera", text: "拍照", run: () => choose({ accept: "image/*", capture: "environment" }) },
+    { icon: "file", text: "文件", run: () => $("fileInput").click() },
+  ], { x: r.left, y: r.top - 160 });
+}
+
 /** Pasting is easily done by accident: look at it first. Every screenshot comes as "image.png", so it gets a name of its own. */
 function sendPasted(files) {
   const stamp = new Date(Date.now() - new Date().getTimezoneOffset() * 60_000).toISOString().slice(0, 19).replace(/[-:]/g, "").replace("T", "-");
@@ -187,7 +205,7 @@ function typedCall() {
 function updatePicker() {
   const typed = typedCall();
   const fits = (name) => name.toLowerCase().includes(typed.query);
-  const found = typed ? [...callable().filter((c) => fits(c.nickname)), ...(fits(EVERYONE) ? [null] : [])] : [];
+  const found = typed ? [...callable().filter((c) => fits(c.nickname) || fits(noteOf(c.uid))), ...(fits(EVERYONE) ? [null] : [])] : [];
   const next = found.length > MAX_PICKS ? [...found.slice(0, MAX_PICKS - 1), found.at(-1)] : found;
   if (next.length !== picks.length) picked = 0;
   picks = next;
@@ -196,7 +214,7 @@ function updatePicker() {
   box.replaceChildren(...picks.map((c, i) => h("button", {
     type: "button", role: "option", "aria-selected": String(i === picked), onpointerdown: (e) => e.preventDefault(), onclick: () => pick(i),
   }, c ? avatar(c, 32) : h("span", { class: "tile", vars: { "--s": "32px" }, dataset: { color: "blue" } }, ic("users-three:fill", 18)),
-  h("b", {}, c?.nickname ?? EVERYONE), c ? null : h("small", {}, "频道里每个人都会收到提醒"))));
+  h("b", {}, c?.nickname ?? EVERYONE), c ? noteOf(c.uid) && h("small", {}, noteOf(c.uid)) : h("small", {}, "频道里每个人都会收到提醒"))));
 }
 
 function closePicker() {
@@ -241,7 +259,7 @@ export function wireComposer() {
     const files = [...(e.clipboardData?.files ?? [])];
     if (files.length) { e.preventDefault(); sendPasted(files); }
   });
-  $("attach").addEventListener("click", () => $("fileInput").click());
+  $("attach").addEventListener("click", attach);
   $("fileInput").addEventListener("change", (e) => { sendFiles([...e.target.files]); e.target.value = ""; });
   $("send").addEventListener("pointerdown", (e) => e.preventDefault()); // keep the keyboard open
 }

@@ -1,12 +1,19 @@
 package com.opents3.client;
 
+import android.annotation.TargetApi;
 import android.app.Notification;
 import android.app.NotificationChannel;
 import android.app.NotificationManager;
 import android.app.PendingIntent;
+import android.app.Person;
 import android.app.RemoteInput;
 import android.content.Context;
 import android.content.Intent;
+import android.content.pm.ShortcutInfo;
+import android.content.pm.ShortcutManager;
+import android.graphics.Bitmap;
+import android.graphics.BitmapFactory;
+import android.graphics.drawable.Icon;
 import android.net.Uri;
 import android.os.Build;
 import android.os.Handler;
@@ -22,6 +29,8 @@ import java.util.Deque;
 import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.Map;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
 
 /**
  * Messages, pokes and calls while the app is in the background, as banners. A
@@ -49,6 +58,9 @@ final class Notices {
         final String who; // null: ourselves
         final String text;
         final long at;
+        String uid = "";
+        Bitmap face;
+        String sticker = ""; // one of ours, by the name of its file
 
         Line(String who, String text, long at) {
             this.who = who;
@@ -69,6 +81,7 @@ final class Notices {
     private final Context context;
     private final NotificationManager manager;
     private final Handler main = new Handler(Looper.getMainLooper());
+    private final ExecutorService faces = Executors.newSingleThreadExecutor(); // one after the other, so that nothing overtakes
     private final Map<String, Talk> shown = new HashMap<>(); // unique id, or "#" for our channel
     private final Map<Integer, String> heard = new LinkedHashMap<>(); // the last ones: number -> what became of it
     private String trouble = ""; // why Android did not take the last one
@@ -117,10 +130,27 @@ final class Notices {
             became(number, isTest, "front");
             return;
         }
+        faces.execute(() -> {
+            Bitmap face = null;
+            try {
+                face = Faces.of(n.optString("face"), n.optString("avatar"), n.optString("nick", n.optString("who")));
+            } catch (Throwable e) { // a message without a picture is still a message
+                Log.w(TAG, "no face", e);
+            }
+            Bitmap found = face;
+            main.post(() -> give(n, found, number, isTest));
+        });
+    }
+
+    private void give(JSONObject n, Bitmap face, int number, boolean isTest) {
+        if (inFront) {
+            became(number, isTest, "front");
+            return;
+        }
         trouble = "";
         String tag;
         try {
-            tag = show(n);
+            tag = show(n, face);
         } catch (Exception e) {
             Log.w(TAG, "notification not shown", e);
             trouble = String.valueOf(e);
@@ -149,13 +179,15 @@ final class Notices {
         return new JSONObject().put("counts", counts).put("trouble", trouble).put("test", test).put("testAt", testAt);
     }
 
-    private String show(JSONObject n) {
+    private String show(JSONObject n, Bitmap face) {
         String uid = n.optString("uid");
         String text = n.optString("text");
         boolean quiet = n.optBoolean("quiet");
         if (uid.isEmpty()) {
             boolean loud = "test".equals(n.optString("kind"));
-            manager.notify(APP, ID, builder(loud ? quiet ? QUIET : TALK : STATE, "").setContentTitle(n.optString("title")).setContentText(text).build());
+            Notification.Builder own = builder(loud ? quiet ? QUIET : TALK : STATE, "").setContentTitle(n.optString("title")).setContentText(text);
+            if (loud) own.setLargeIcon(BitmapFactory.decodeResource(context.getResources(), sticker("yay")));
+            manager.notify(APP, ID, own.build());
             return APP;
         }
         Talk talk = shown.get(uid);
@@ -164,7 +196,11 @@ final class Notices {
         talk.channel = quiet ? QUIET : "channel".equals(n.optString("kind")) ? ROOM : TALK;
         String who = n.optString("who");
         if ("poke".equals(n.optString("kind"))) text = text.isEmpty() ? "戳了你一下" : "戳了你一下：" + text;
-        add(talk, new Line(who.isEmpty() ? n.optString("title") : who, text.isEmpty() ? " " : text, n.optLong("at", System.currentTimeMillis())));
+        Line line = new Line(who.isEmpty() ? n.optString("title") : who, text.isEmpty() ? " " : text, n.optLong("at", System.currentTimeMillis()));
+        line.uid = n.optString("face");
+        line.face = face;
+        line.sticker = n.optString("sticker");
+        add(talk, line);
         draw(uid, talk, false);
         return uid;
     }
@@ -186,20 +222,74 @@ final class Notices {
         while (talk.lines.size() > KEPT) talk.lines.poll();
     }
 
+    /** The number of its picture in res/drawable-nodpi, or 0: scripts/make-notice-stickers.py. */
+    private int sticker(String name) {
+        return name.matches("[a-z]{2,20}") ? context.getResources().getIdentifier("sticker_" + name, "drawable", context.getPackageName()) : 0;
+    }
+
+    /** What was said, with faces and stickers. */
     @SuppressWarnings("deprecation") // the newer ones need Android 9
-    private void draw(String uid, Talk talk, boolean silently) {
-        Notification.MessagingStyle style = new Notification.MessagingStyle("我");
-        for (Line line : talk.lines) style.addMessage(line.text, line.at, line.who);
-        if ("#".equals(uid)) {
-            style.setConversationTitle(talk.room);
-            if (Build.VERSION.SDK_INT >= 28) style.setGroupConversation(true);
+    private Notification.MessagingStyle style(String uid, Talk talk) {
+        boolean room = "#".equals(uid);
+        if (Build.VERSION.SDK_INT < 28) {
+            Notification.MessagingStyle old = new Notification.MessagingStyle("我");
+            for (Line line : talk.lines) old.addMessage(line.text, line.at, line.who);
+            return room ? old.setConversationTitle(talk.room) : old;
         }
+        Notification.MessagingStyle style = new Notification.MessagingStyle(new Person.Builder().setName("我").build());
+        for (Line line : talk.lines) {
+            Notification.MessagingStyle.Message message = new Notification.MessagingStyle.Message(line.text, line.at, line.who == null ? null : person(line));
+            int picture = sticker(line.sticker);
+            if (picture != 0) message.setData("image/webp", Uri.parse("android.resource://" + context.getPackageName() + "/" + picture));
+            style.addMessage(message);
+        }
+        if (room) style.setConversationTitle(talk.room).setGroupConversation(true);
+        return style;
+    }
+
+    @TargetApi(28)
+    private static Person person(Line line) {
+        Person.Builder who = new Person.Builder().setName(line.who).setKey(line.uid.isEmpty() ? line.who : line.uid);
+        if (line.face != null) who.setIcon(Icon.createWithBitmap(line.face));
+        return who.build();
+    }
+
+    /**
+     * From Android 11 on, a notification that belongs to a "conversation" of the
+     * phone shows its face large, as other messengers do. It also puts the last
+     * ones into the menu of the app's icon.
+     */
+    private boolean conversation(String uid, Talk talk, Line last, Bitmap face, Intent open) {
+        if (Build.VERSION.SDK_INT < 30 || face == null) return false;
+        boolean room = "#".equals(uid);
+        String name = room ? talk.room : last == null ? "" : last.who;
+        if (name.isEmpty()) return false;
+        try {
+            ShortcutInfo.Builder about = new ShortcutInfo.Builder(context, uid).setLongLived(true).setShortLabel(name)
+                    .setIcon(Icon.createWithBitmap(face)).setIntent(new Intent(open).setAction(Intent.ACTION_VIEW));
+            if (!room) about.setPerson(person(last));
+            context.getSystemService(ShortcutManager.class).pushDynamicShortcut(about.build());
+            return true;
+        } catch (RuntimeException e) { // too many at once, or not on this phone
+            Log.d(TAG, "no conversation: " + e);
+            return false;
+        }
+    }
+
+    private void draw(String uid, Talk talk, boolean silently) {
+        boolean room = "#".equals(uid);
+        Line last = null;
+        for (Line line : talk.lines) if (line.who != null) last = line;
+        Bitmap face = room ? Faces.room(context) : last == null ? null : last.face;
         RemoteInput input = new RemoteInput.Builder(REPLY_TEXT).setLabel("回复").build();
         Intent reply = new Intent(context, VoiceService.class).setAction(VoiceService.ACTION_REPLY).putExtra(EXTRA_UID, uid)
                 .setData(Uri.fromParts("talk", uid, null)); // or two conversations would share one intent
         int flags = PendingIntent.FLAG_UPDATE_CURRENT | (Build.VERSION.SDK_INT >= 31 ? PendingIntent.FLAG_MUTABLE : 0);
-        manager.notify(uid, ID, builder(talk.channel, uid)
-                .setStyle(style)
+        Notification.Builder builder = builder(talk.channel, uid);
+        if (conversation(uid, talk, last, face, opening(uid))) builder.setShortcutId(uid);
+        else if (face != null) builder.setLargeIcon(face);
+        manager.notify(uid, ID, builder
+                .setStyle(style(uid, talk))
                 .setCategory(Notification.CATEGORY_MESSAGE)
                 .setOnlyAlertOnce(silently)
                 .addAction(new Notification.Action.Builder(null, "回复", PendingIntent.getService(context, 3, reply, flags))
@@ -207,15 +297,19 @@ final class Notices {
                 .build());
     }
 
-    private Notification.Builder builder(String channel, String uid) {
-        Intent open = new Intent(context, MainActivity.class).addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP | Intent.FLAG_ACTIVITY_NEW_TASK)
+    /** Opens the app at this conversation. */
+    private Intent opening(String uid) {
+        return new Intent(context, MainActivity.class).addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP | Intent.FLAG_ACTIVITY_NEW_TASK)
                 .putExtra(EXTRA_UID, uid).setData(Uri.fromParts("talk", uid, null));
+    }
+
+    private Notification.Builder builder(String channel, String uid) {
         return new Notification.Builder(context, channel)
                 .setSmallIcon(R.drawable.ic_stat_voice)
                 .setColor(context.getColor(R.color.accent))
                 .setAutoCancel(true)
                 .setShowWhen(true)
-                .setContentIntent(PendingIntent.getActivity(context, 4, open, PendingIntent.FLAG_IMMUTABLE | PendingIntent.FLAG_UPDATE_CURRENT));
+                .setContentIntent(PendingIntent.getActivity(context, 4, opening(uid), PendingIntent.FLAG_IMMUTABLE | PendingIntent.FLAG_UPDATE_CURRENT));
     }
 
     /** Back in the app: they are seen. */

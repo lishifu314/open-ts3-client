@@ -120,6 +120,13 @@ export function peopleIn(channelID) {
     .sort((a, b) => (b.id === selfId()) - (a.id === selfId()) || b.talkPower - a.talkPower || a.nickname.localeCompare(b.nickname));
 }
 
+/** The name we gave someone, or "". */
+export const noteOf = (uid) => (uid && S.state?.contacts[uid]?.note) || "";
+/** Changes with any of the notes: for changed(). */
+export const notesKey = () => Object.entries(S.state?.contacts ?? {}).filter(([, c]) => c.note).map(([uid, c]) => `${uid}${c.note}`).join();
+/** What someone is called on this device. To others only the nickname means something: calls and quotes keep it. */
+export const nameOf = (who) => noteOf(who?.uid) || who?.nickname || who?.name || "";
+
 /** Whether this identity has a permission. Unknown counts as yes: the server decides anyway. */
 export function can(...names) {
   const mine = S.state?.permissions;

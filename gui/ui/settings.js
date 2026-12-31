@@ -6,6 +6,7 @@ import { openBans, openKeyList, openKeyUse, openPermissions } from "./perms.js";
 import { MODES, fromDb, toDb } from "./voice.js";
 import { keyName } from "./keys.js";
 import { play } from "./alerts.js";
+import { openMyCode } from "./scan.js";
 import { phoneRows, phoneState, remindPhone } from "./phone.js";
 import { stripSettings } from "./strips.js";
 import { colorPicker } from "./color.js";
@@ -37,7 +38,7 @@ export function renderMe() {
   const picture = h("button", { class: "me-avatar", "aria-label": "换头像", disabled: !online(), onclick: openAvatar }, avatar({ ...(me ?? {}), nickname: name }, 112, { ring: false }), online() ? h("i", {}, ic("camera:fill", 19)) : null);
   $("mePage").replaceChildren(h("div", { class: "me" },
     h("header", { class: "me-head" }, picture,
-      h("h1", {}, name, online() ? iconButton("pencil-simple", "改昵称", rename, { class: "plain", size: 18 }) : null),
+      h("h1", {}, name, online() ? iconButton("pencil-simple", "改昵称", rename, { class: "plain", size: 18 }) : null, online() ? iconButton("qr-code", "我的二维码", () => openMyCode(), { class: "plain", size: 20 }) : null),
       h("p", {}, !online() ? "没有连接服务器" : groups.length ? groups.map((g) => g.name).join("、") : S.state.server.name)),
     online() ? h("div", { class: "statuses" },
       status("circle", "在线", !away, () => away && setAway(false)), status("moon", "离开", Boolean(away), () => setAway(!away)),
@@ -239,6 +240,7 @@ function openLook() {
       size ? card(size) : null,
       ...(isPhone() ? stripSettings() : []),
       group("雪花", card(line({ text: "显示雪花", right: on }), amount, line({ text: "飘雪", sub: android() ? "会多费一点电" : "", right: falling }))),
+      group("雪花表情", segmented([{ value: "loop", text: "一直动" }, { value: "once", text: "动几下" }, { value: "off", text: "不动" }], S.state.settings.stickerMotion, (stickerMotion) => save({ stickerMotion }), "雪花表情"), hint("只有看得见的才动。点一下会再动一次。")),
       group("雪花颜色", colors.snowColor),
       group("背景颜色", colors.backColor, hint("再亮的颜色也会压暗，字才看得清。")),
       group("按钮和气泡颜色", colors.accentColor),

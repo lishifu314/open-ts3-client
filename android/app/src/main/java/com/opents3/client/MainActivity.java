@@ -7,6 +7,7 @@ import android.content.ClipboardManager;
 import android.content.Intent;
 import android.content.pm.ApplicationInfo;
 import android.content.pm.PackageManager;
+import android.graphics.Bitmap;
 import android.graphics.Color;
 import android.graphics.Insets;
 import android.graphics.Typeface;
@@ -18,7 +19,9 @@ import android.os.Looper;
 import android.util.Log;
 import android.view.Gravity;
 import android.view.View;
+import android.view.Window;
 import android.view.WindowInsets;
+import android.view.WindowInsetsController;
 import android.webkit.ConsoleMessage;
 import android.webkit.PermissionRequest;
 import android.webkit.ValueCallback;
@@ -47,6 +50,7 @@ public class MainActivity extends Activity implements NodeRuntime.Listener {
     private static final int REQ_PERMISSIONS = 1;
     private static final int REQ_FILE = 2;
     private static final int REQ_SHARE = 3;
+    private static final int REQ_CAMERA = 4;
     private static final int BACKGROUND = Color.rgb(0x04, 0x07, 0x0d);
 
     private final Handler main = new Handler(Looper.getMainLooper());
@@ -60,6 +64,7 @@ public class MainActivity extends Activity implements NodeRuntime.Listener {
     private FilePicker filePicker;
     private PhoneSettings phoneSettings;
     private String toOpen; // a conversation, from a notification, once the page is there
+    private String toFollow; // a ts3server link that was tapped somewhere
     private FullScreen fullScreen;
     private ScreenShare screenShare;
 
@@ -75,15 +80,16 @@ public class MainActivity extends Activity implements NodeRuntime.Listener {
         configureWebView(webView);
         root.addView(webView, new FrameLayout.LayoutParams(-1, -1));
         musicPanel = new MusicPanel(this, root, webView);
-        filePicker = new FilePicker(this, REQ_FILE);
+        filePicker = new FilePicker(this, REQ_FILE, REQ_CAMERA);
         phoneSettings = new PhoneSettings(this, REQ_PERMISSIONS);
         fullScreen = new FullScreen(this);
         screenShare = new ScreenShare(this, webView, REQ_SHARE);
         new PageBridge(this, webView, musicPanel, screenShare, phoneSettings);
-        toOpen = getIntent().getStringExtra(Notices.EXTRA_UID);
+        if (savedInstanceState == null) understand(getIntent());
         statusPanel = buildStatusPanel();
         root.addView(statusPanel, new FrameLayout.LayoutParams(-1, -1));
         setContentView(root);
+        darkBars();
         applySystemBarInsets(root);
 
         if (Build.VERSION.SDK_INT >= 33) {
@@ -143,6 +149,21 @@ public class MainActivity extends Activity implements NodeRuntime.Listener {
         finishAndRemoveTask();
         // node::Start runs once per process: the next launch needs a fresh one.
         android.os.Process.killProcess(android.os.Process.myPid());
+    }
+
+    /** No pale strip behind Android's own buttons: what is under them is ours, and dark. */
+    @SuppressWarnings("deprecation") // the colours count until Android 14
+    private void darkBars() {
+        Window window = getWindow();
+        window.setStatusBarColor(BACKGROUND);
+        window.setNavigationBarColor(BACKGROUND);
+        if (Build.VERSION.SDK_INT >= 29) {
+            window.setStatusBarContrastEnforced(false);
+            window.setNavigationBarContrastEnforced(false);
+        }
+        if (Build.VERSION.SDK_INT >= 30 && window.getInsetsController() != null) {
+            window.getInsetsController().setSystemBarsAppearance(0, WindowInsetsController.APPEARANCE_LIGHT_STATUS_BARS | WindowInsetsController.APPEARANCE_LIGHT_NAVIGATION_BARS);
+        }
     }
 
     /** targetSdk 35+ draws edge to edge: keep the page clear of the status/navigation bars and keyboard. */
@@ -225,6 +246,11 @@ public class MainActivity extends Activity implements NodeRuntime.Listener {
             }
 
             @Override
+            public Bitmap getDefaultVideoPoster() {
+                return Bitmap.createBitmap(1, 1, Bitmap.Config.ARGB_8888); // no grey play sign before the first picture
+            }
+
+            @Override
             public void onShowCustomView(View content, CustomViewCallback callback) {
                 fullScreen.show(content, callback);
             }
@@ -247,27 +273,33 @@ public class MainActivity extends Activity implements NodeRuntime.Listener {
         });
     }
 
-    /** Only the local GUI may use the microphone, and only for audio. */
+    /** Only the local GUI may use the microphone, and the camera for codes. */
     private void handleWebPermission(PermissionRequest request) {
         Uri origin = request.getOrigin();
         // Exact origin match: a prefix test would also accept e.g. http://127.0.0.1:3 for port 38473.
         boolean ours = guiUrl != null && origin != null && guiUrl.equals(origin.toString().replaceAll("/+$", ""));
-        boolean audioOnly = true;
-        boolean wantsAudio = false;
-        for (String r : request.getResources()) {
-            if (PermissionRequest.RESOURCE_AUDIO_CAPTURE.equals(r)) wantsAudio = true;
-            else audioOnly = false;
-        }
-        if (!ours || !wantsAudio || !audioOnly) {
+        List<String> missing = ours ? missing(request) : null;
+        if (missing == null) {
             request.deny();
-            return;
-        }
-        if (checkSelfPermission(Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED) {
-            request.grant(new String[] { PermissionRequest.RESOURCE_AUDIO_CAPTURE });
+        } else if (missing.isEmpty()) {
+            request.grant(request.getResources());
         } else {
+            if (pendingWebPermission != null) pendingWebPermission.deny();
             pendingWebPermission = request;
-            requestPermissions(new String[] { Manifest.permission.RECORD_AUDIO }, REQ_PERMISSIONS);
+            requestPermissions(missing.toArray(new String[0]), REQ_PERMISSIONS);
         }
+    }
+
+    /** What the person has yet to allow for this, or null when the page asks for something that it never needs. */
+    private List<String> missing(PermissionRequest request) {
+        List<String> missing = new ArrayList<>();
+        for (String r : request.getResources()) {
+            String permission = PermissionRequest.RESOURCE_AUDIO_CAPTURE.equals(r) ? Manifest.permission.RECORD_AUDIO
+                    : PermissionRequest.RESOURCE_VIDEO_CAPTURE.equals(r) ? Manifest.permission.CAMERA : null;
+            if (permission == null) return null;
+            if (checkSelfPermission(permission) != PackageManager.PERMISSION_GRANTED) missing.add(permission);
+        }
+        return missing;
     }
 
     private void requestRuntimePermissions() {
@@ -288,12 +320,14 @@ public class MainActivity extends Activity implements NodeRuntime.Listener {
     @Override
     public void onRequestPermissionsResult(int requestCode, String[] permissions, int[] results) {
         super.onRequestPermissionsResult(requestCode, permissions, results);
+        if (requestCode == REQ_CAMERA) filePicker.onPermission();
         if (requestCode != REQ_PERMISSIONS) return;
-        boolean audio = checkSelfPermission(Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED;
-        if (pendingWebPermission != null) {
-            if (audio) pendingWebPermission.grant(new String[] { PermissionRequest.RESOURCE_AUDIO_CAPTURE });
-            else pendingWebPermission.deny();
-            pendingWebPermission = null;
+        PermissionRequest waiting = pendingWebPermission;
+        pendingWebPermission = null;
+        if (waiting != null) {
+            List<String> missing = missing(waiting);
+            if (missing != null && missing.isEmpty()) waiting.grant(waiting.getResources());
+            else waiting.deny();
         }
         // Without microphone permission the app still connects and plays voice.
         VoiceService.start(this);
@@ -351,16 +385,27 @@ public class MainActivity extends Activity implements NodeRuntime.Listener {
         goBack();
     }
 
-    /** A tapped notification: open that conversation. */
+    /** From a notification: its conversation. Or a ts3server link: gui/ui/scan.js. */
+    private void understand(Intent intent) {
+        if ((intent.getFlags() & Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY) != 0) return; // back to the app, and that link is long done
+        toOpen = intent.getStringExtra(Notices.EXTRA_UID);
+        Uri link = intent.getData();
+        if (link != null && "ts3server".equalsIgnoreCase(link.getScheme())) toFollow = link.toString();
+    }
+
+    /** A tapped notification or link. */
     @Override
     protected void onNewIntent(Intent intent) {
         super.onNewIntent(intent);
-        toOpen = intent.getStringExtra(Notices.EXTRA_UID);
+        understand(intent);
         openTalk();
     }
 
     private void openTalk() {
-        if (toOpen == null || toOpen.isEmpty() || webView == null || webView.getVisibility() != View.VISIBLE) return;
+        if (webView == null || webView.getVisibility() != View.VISIBLE) return;
+        if (toFollow != null) webView.evaluateJavascript("window.__ots3Link&&window.__ots3Link(" + JSONObject.quote(toFollow) + ")", null);
+        toFollow = null;
+        if (toOpen == null || toOpen.isEmpty()) return;
         webView.evaluateJavascript("window.__ots3Open&&window.__ots3Open(" + JSONObject.quote(toOpen) + ")", null);
         toOpen = null;
     }

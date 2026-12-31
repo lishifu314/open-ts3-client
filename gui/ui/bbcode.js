@@ -1,8 +1,8 @@
 // TeamSpeak chat text as DOM nodes: a few BBCode tags, links, calls, channel
 // files and stickers. Nothing is ever parsed as HTML.
 import { S, bytes, channelById, h, ic, people } from "./core.js";
-import { openPicture } from "./overlay.js";
-import { EVERYONE, callsIn, isPicture, isSticker, parseFileLink, snowOf, splitQuote } from "./format.js";
+import { openPicture, openVideo } from "./picture.js";
+import { EVERYONE, callsIn, isPicture, isSticker, isVideo, parseFileLink, snowOf, splitQuote } from "./format.js";
 import { allNames, myName } from "./talk.js";
 
 const TAG = /\[(\/?)(url|b|i|u|s|color|size|img)(?:=([^\]\n]*))?\]/gi;
@@ -64,6 +64,7 @@ const canShow = (file) => isHere(file) && !file.folder && S.state.settings.showP
 
 /** { kind, node }: a sticker or a picture is shown right in the message; when it cannot be loaded, its card is. */
 function filePreview(file) {
+  if (canPlay(file)) return videoPreview(file);
   if (!canShow(file)) return { kind: "file", node: fileCard(file) };
   const src = pictureHref(file);
   const kind = isSticker(file) ? "sticker" : "picture";
@@ -78,13 +79,53 @@ function filePreview(file) {
   return { kind, node };
 }
 
+const MAX_VIDEO = 400 * 1024 * 1024;
+const canPlay = (file) => isHere(file) && !file.folder && isVideo(file.name) && file.size <= MAX_VIDEO;
+
+/** A video: its first picture as soon as it is seen, when it is not large; and it plays over the whole window. */
+function videoPreview(file) {
+  const version = `${file.size}-${file.date}`;
+  const src = `${fileHref(file.channel, file.path)}&play=1&size=${file.size}&v=${encodeURIComponent(version)}`;
+  const small = S.state.settings.showPictures && file.size <= MAX_PICTURE;
+  const still = small ? h("video", { muted: true, playsinline: true, preload: "metadata", tabindex: "-1", "aria-hidden": "true", disablepictureinpicture: true }) : null;
+  const node = h("span", { class: `video${small ? "" : " large"}` }, h("button", { "aria-label": `播放 ${file.name}`, onclick: () => openVideo({ src, href: fileHref(file.channel, file.path), name: file.name }) },
+    still, h("span", { class: "video-play" }, ic("play:fill", 26)), h("span", { class: "video-size" }, ic("file-video:fill", 14), bytes(file.size)), small ? null : h("span", { class: "video-name" }, file.name)));
+  if (still) {
+    still.muted = true;
+    still.addEventListener("loadeddata", () => node.classList.add("ready"));
+    const seen = new IntersectionObserver(([e]) => { if (e.isIntersecting) { seen.disconnect(); still.src = `${src}#t=0.1`; } }, { threshold: 0.2 });
+    seen.observe(node);
+  }
+  return { kind: "video", node };
+}
+
 let played = 0;
-/** A drawn sticker: still, or moving a few times. Every one that moves has an address of its own, because the browser moves all pictures of one address together. */
-export const snowSrc = (file, moving = true) => `stickers/${file}.svg${moving ? `?${++played}#go` : ""}`;
-export const replay = (node) => { node.firstChild.src = snowSrc(node.dataset.snow); };
+/** A drawn sticker: still, "go" for a few times, "on" for ever. Every one that moves has an address of its own, because the browser moves all pictures of one address together. */
+export const snowSrc = (file, moving = "") => `stickers/${file}.svg${moving ? `?${++played}#${moving}` : ""}`;
+
+const MOTION = { loop: "on", once: "go", off: "" };
+const move = (node, how) => { node.firstChild.src = snowSrc(node.dataset.snow, how); };
+/** Tapped. */
+export const replay = (node) => move(node, S.state.settings.stickerMotion === "loop" ? "on" : "go");
+
+let watcher = null;
+/** Only those on the screen move. */
+function watch(node) {
+  watcher ??= new IntersectionObserver((seen) => {
+    for (const { target, isIntersecting } of seen) {
+      if (isIntersecting === Boolean(target.dataset.moving)) continue;
+      if (isIntersecting) target.dataset.moving = "1";
+      else delete target.dataset.moving;
+      move(target, isIntersecting ? MOTION[S.state.settings.stickerMotion] : "");
+    }
+  }, { threshold: 0.3 });
+  watcher.observe(node);
+}
 
 function snowSticker([file, name]) {
-  return h("span", { class: "sticker", dataset: { snow: file } }, h("img", { src: snowSrc(file), alt: `[${name}]`, loading: "lazy", draggable: "false" }));
+  const node = h("span", { class: "sticker", dataset: { snow: file } }, h("img", { src: snowSrc(file), alt: `[${name}]`, draggable: "false" }));
+  watch(node);
+  return node;
 }
 
 /** A small picture of a message that is a picture or a sticker, or null. */
@@ -93,7 +134,7 @@ export function thumbOf(text) {
   const snow = snowOf(body);
   const file = snow ? null : parseFileLink(/^\[url=(ts3file:[^\]]*)\][^[]*\[\/url\]$/i.exec(body.trim())?.[1] ?? "");
   if (!snow && !(file && canShow(file))) return null;
-  const img = h("img", { class: "thumb", src: snow ? snowSrc(snow[0], false) : pictureHref(file), alt: "", loading: "lazy", draggable: "false" });
+  const img = h("img", { class: "thumb", src: snow ? snowSrc(snow[0]) : pictureHref(file), alt: "", loading: "lazy", draggable: "false" });
   img.addEventListener("error", () => img.remove());
   return img;
 }

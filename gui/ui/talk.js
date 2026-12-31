@@ -1,6 +1,6 @@
 // Which conversation is open, and who is in it: shared by the messages, the
 // search in them and the input below.
-import { S, clientByUid, hereId, isPhone, people, peopleIn, selfId } from "./core.js";
+import { S, clientByUid, hereId, isPhone, noteOf, people, peopleIn, selfId } from "./core.js";
 
 export const privateMode = () => S.local.page === "private";
 export const conversation = () => (S.state.conversations ?? []).find((c) => c.uid === S.local.peer);
@@ -11,9 +11,10 @@ export const messages = () => (privateMode() ? conversation()?.messages : S.stat
 export const chatVisible = () => ["channels", "private"].includes(S.local.page) && (!isPhone() || S.local.chatOpen) && !document.hidden;
 
 export const myName = () => S.state.self?.nickname ?? "";
-export const peerName = () => clientByUid(S.local.peer)?.nickname ?? conversation()?.name ?? S.local.peerName;
+const peerNick = () => clientByUid(S.local.peer)?.nickname ?? conversation()?.name ?? S.state.contacts[S.local.peer]?.name ?? S.local.peerName;
+export const peerName = () => noteOf(S.local.peer) || peerNick();
 /** Who wrote a message of the open conversation. Private ones do not say it. */
-export const writerOf = (m) => m.from || (m.self ? myName() : peerName());
+export const writerOf = (m) => m.from || (m.self ? myName() : peerNick());
 
 /** Who can be called: only the people of our channel get the message. */
 export const callable = () => peopleIn(hereId()).filter((c) => c.id !== selfId());

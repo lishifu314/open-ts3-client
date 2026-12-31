@@ -9,6 +9,7 @@ import { MAX_PCM_BYTES, makeSound, readSound, shareSound } from "./sounds.mjs";
 import { MAX_STICKER_BYTES, shareSticker } from "./stickers.mjs";
 import { explainError } from "./ts3-errors.mjs";
 import { filePath } from "./ts3-actions.mjs";
+import { readRange, videoType } from "./videos.mjs";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 
@@ -204,6 +205,7 @@ export async function createGuiServer({
         } catch (error) { throw explainError(error); }
       }
       case "GET /api/file":
+        if (url.searchParams.get("play") === "1") return sendVideo(req, res, url);
         return url.searchParams.get("view") === "1" ? sendPicture(res, url) : sendFile(res, url);
       case "POST /api/file":
         return receiveFile(req, res, url);
@@ -287,6 +289,41 @@ export async function createGuiServer({
     const type = imageType(data);
     if (!type) throw new HttpError(415, "不是图片");
     sendImage(res, data, type, Boolean(version));
+  }
+
+  /** A video to play. The player asks for the parts that it wants. */
+  async function sendVideo(req, res, url) {
+    const { client, channelID, file, options } = fileTarget(url);
+    const type = videoType(file);
+    if (!type) throw new HttpError(415, "不是能放的视频");
+    const gone = new AbortController();
+    res.on("close", () => gone.abort());
+    let video;
+    try {
+      video = await controller.videos.open(client, { channelID, file, version: url.searchParams.get("v") ?? "", size: Number(url.searchParams.get("size")) || 0, options });
+    } catch (error) {
+      throw explainError(error);
+    }
+    try {
+      const range = readRange(req.headers.range, video.size);
+      if (range === false) { res.writeHead(416, { "Content-Range": `bytes */${video.size}` }); return void res.end(); }
+      const { start, end } = range ?? { start: 0, end: video.size - 1 };
+      res.writeHead(range ? 206 : 200, {
+        "Content-Type": type, "Content-Length": end - start + 1, "Accept-Ranges": "bytes", "Cache-Control": "no-store", "X-Content-Type-Options": "nosniff",
+        ...(range ? { "Content-Range": `bytes ${start}-${end}/${video.size}` } : {}),
+      });
+      for (let at = start; at <= end && !gone.signal.aborted;) {
+        const part = await controller.videos.read(video, at, end, gone.signal);
+        if (!part) break;
+        at += part.length;
+        if (!res.write(part) && !gone.signal.aborted) await new Promise((resolve) => { res.once("drain", resolve); res.once("close", resolve); });
+      }
+      res.end();
+    } catch {
+      res.destroy(); // cut off, not a short file
+    } finally {
+      controller.videos.leave(video);
+    }
   }
 
   /** A channel file, straight from the TeamSpeak server to the browser. Only ever saved, never shown. */
@@ -400,10 +437,14 @@ export async function createGuiServer({
     res.write("\n");
     const line = (text) => { try { res.write(`${text}\n`); } catch { /* connection is closing */ } };
     const off = controller.alerts.on((note) => { if (note.notify) line(JSON.stringify(note)); });
+    let said = "";
+    const status = () => { const now = JSON.stringify(controller.alerts.status()); if (now !== said) line(said = now); };
+    status();
+    const unfollow = controller.subscribe(status);
     const beat = setInterval(() => line(""), 15_000);
     beat.unref?.();
     sseClients.add(res);
-    const cleanup = () => { clearInterval(beat); off(); sseClients.delete(res); };
+    const cleanup = () => { clearInterval(beat); off(); unfollow(); sseClients.delete(res); };
     req.on("close", cleanup);
     res.on("error", cleanup);
   }

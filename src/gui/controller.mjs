@@ -36,6 +36,7 @@ import {
 import { ChannelLog, ChatStore, isAvatarHash } from "./chat-store.mjs";
 import { imageType, putAvatar, takeAvatar } from "./file-store.mjs";
 import { Pictures } from "./pictures.mjs";
+import { Videos } from "./videos.mjs";
 import { ScreenShare } from "./screen-share.mjs";
 import { Player, SoundBox } from "./sounds.mjs";
 import { StickerBox } from "./stickers.mjs";
@@ -43,6 +44,7 @@ import { ACTIONS, OWN_PERMISSIONS, REGULAR_GROUP } from "./ts3-actions.mjs";
 import { explainError, isRefusal } from "./ts3-errors.mjs";
 import { Updates } from "./updates.mjs";
 import { Alerts } from "./alerts.mjs";
+import { OUR_MARK } from "./client-words.mjs";
 
 const MAX_LOGS = 200;
 const MAX_NOTICES = 30;
@@ -158,6 +160,7 @@ export class GuiController {
     this.avatars = new Map(); // "uid hash" -> { type, data }
     this.avatarFailures = new Set(); // keys already in the log
     this.pictures = new Pictures(this._dataDir("pictures"));
+    this.videos = new Videos(this._dataDir("videos"));
     this.stickers = new StickerBox(this._dataDir("stickers"));
     this.sounds = new SoundBox(this._dataDir("sounds"));
     this.player = new Player();
@@ -1006,6 +1009,8 @@ export class GuiController {
   _sessionReady(client) {
     this.mutedClients.clear();
     subscribeAllChannels(client).then(() => this._scheduleSnapshotRefresh(150)).catch(() => { /* not allowed: only our channel */ });
+    // Others who use this app can see so. Told afterwards: nothing here may get in the way of connecting.
+    updateClient(client, { metaData: `${OUR_MARK}/${this.appVersion}` }).catch(() => {});
     if (this.away) updateClient(client, { isAway: true, awayMessage: this.away.message }).catch(() => {});
     this._refreshOwnPermissions();
     this._applyContacts();
@@ -1368,7 +1373,7 @@ export class GuiController {
     stringField(payload, "muteKey", next, 40);
     stringField(payload, "globalMuteKey", next, 60);
     // Checked by normalizeAppSettings: what does not fit becomes the default.
-    for (const key of ["channelNotices", "steady", "voiceStrip", "snow", "snowColor", "backColor", "accentColor", "uiScale", "soundVolume", "overlay", "overlayCorner", "soundGain", "soundKeys", "shareQuality", "stunServers", "turnServer", "turnUser", "turnPassword"]) {
+    for (const key of ["channelNotices", "stickerMotion", "steady", "voiceStrip", "snow", "snowColor", "backColor", "accentColor", "uiScale", "soundVolume", "overlay", "overlayCorner", "soundGain", "soundKeys", "shareQuality", "stunServers", "turnServer", "turnUser", "turnPassword"]) {
       if (Object.hasOwn(payload, key)) next[key] = payload[key];
     }
     for (const key of ["snowfall", "sounds", "notify", "showPictures", "closeToTray", "updates", "autoConnect"]) booleanField(payload, key, next);
@@ -1677,6 +1682,7 @@ export class GuiController {
     this.updates.follow(false);
     await this.disconnect().catch(() => {});
     this._saveChats();
+    await this.videos.close().catch(() => {});
     await this.voiceOp.catch(() => {});
     await this.audioBridge?.close().catch(() => {});
     await this.nativePlayback?.close().catch(() => {});

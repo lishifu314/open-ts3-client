@@ -34,6 +34,22 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 ```
 
+## jsQR 1.4.0
+
+- Project: <https://github.com/cozmo/jsQR>
+- License: Apache-2.0, <https://www.apache.org/licenses/LICENSE-2.0>
+- Copyright: Copyright 2017 Cosmo Wolfe
+- Finds QR codes in the picture of the camera. Its built file is in `gui/vendor/jsqr.js`, unchanged.
+
+## qrcode-generator 2.0.4
+
+- Project: <https://github.com/kazuhikoarase/qrcode-generator>
+- License: MIT
+- Copyright: Copyright (c) 2009 Kazuhiko Arase
+- Draws our own QR codes. Its built file is in `gui/vendor/qrcode.mjs`, unchanged. "QR Code" is a registered trademark of DENSO WAVE INCORPORATED.
+
+The text of the MIT license is the same as above.
+
 ## ws 8.23.4
 
 - Project: <https://github.com/websockets/ws>

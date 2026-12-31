@@ -81,6 +81,7 @@ export const DEFAULT_APP_SETTINGS = Object.freeze({
   closeToTray: false,
   soundGain: 80, // percent, how loud the sounds of the board go out
   soundKeys: {}, // "mine/sound-….opus" -> "Ctrl+1": keys that also work in games
+  stickerMotion: "loop", // the drawn stickers: "loop" | "once" | "off"
   steady: true, // phones: plays silence in the background, so that the phone does not stop the app
   voiceStrip: "all", // phones: where the bar of our voice is, "all" | "channels"
   updates: true, // look for a new version now and then
@@ -122,12 +123,13 @@ export function normalizeContact(raw) {
   const volume = Number(raw.volume ?? 100);
   const contact = {
     name: cleanString(raw.name, 80),
+    note: cleanString(raw.note, 40), // what we call this one
     friend: Boolean(raw.friend),
     muted: Boolean(raw.muted),
     quiet: Boolean(raw.quiet), // what this one writes makes no banner and no sound
     volume: Number.isFinite(volume) ? Math.min(200, Math.max(0, Math.round(volume))) : 100,
   };
-  return contact.friend || contact.muted || contact.quiet || contact.volume !== 100 ? contact : null;
+  return contact.note || contact.friend || contact.muted || contact.quiet || contact.volume !== 100 ? contact : null;
 }
 
 function normalizeContacts(raw) {
@@ -235,6 +237,7 @@ export function normalizeAppSettings(input = {}) {
     soundGain: within(raw.soundGain, 0, 100, defaults.soundGain),
     soundKeys: Object.fromEntries(Object.entries(raw.soundKeys && typeof raw.soundKeys === "object" && !Array.isArray(raw.soundKeys) ? raw.soundKeys : {})
       .filter(([id, key]) => /^(built-in|mine|server)\/[^/\\]{1,200}$/.test(id) && typeof key === "string" && key).slice(0, 60).map(([id, key]) => [id, key.slice(0, 60)])),
+    stickerMotion: ["once", "off"].includes(raw.stickerMotion) ? raw.stickerMotion : defaults.stickerMotion,
     steady: bool(raw.steady, defaults.steady),
     voiceStrip: raw.voiceStrip === "channels" ? "channels" : defaults.voiceStrip,
     updates: bool(raw.updates, defaults.updates),
@@ -374,7 +377,7 @@ export class AppStore {
   updateContact(uid, patch) {
     if (!/^[A-Za-z0-9+/=]{8,64}$/.test(uid)) throw new Error("成员标识不正确");
     const next = { ...(this.data.contacts[uid] ?? {}) };
-    for (const key of ["name", "friend", "muted", "quiet", "volume"]) if (patch[key] !== undefined) next[key] = patch[key];
+    for (const key of ["name", "note", "friend", "muted", "quiet", "volume"]) if (patch[key] !== undefined) next[key] = patch[key];
     const contact = normalizeContact(next);
     const { [uid]: _old, ...others } = this.data.contacts;
     this.data.contacts = contact ? { ...others, [uid]: contact } : others;

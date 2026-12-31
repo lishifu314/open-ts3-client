@@ -19,7 +19,10 @@ import android.os.IBinder;
 import android.os.Looper;
 import android.os.PowerManager;
 import android.os.Process;
+import android.service.notification.StatusBarNotification;
 import android.util.Log;
+
+import org.json.JSONObject;
 
 /**
  * Foreground service that keeps the process (Node backend + WebView audio) alive
@@ -31,6 +34,7 @@ public class VoiceService extends Service {
     private static final String CHANNEL = "voice";
     static final String ACTION_REPLY = "com.opents3.client.REPLY";
     private static final String ACTION_QUIT = "com.opents3.client.QUIT";
+    private static final String ACTION_MUTE = "com.opents3.client.MUTE";
     private static final String ACTION_STOP_SHARING = "com.opents3.client.STOP_SHARING";
     private static final int NOTIFICATION_ID = 1;
 
@@ -44,6 +48,8 @@ public class VoiceService extends Service {
     private PowerManager.WakeLock wakeLock;
     private WifiManager.WifiLock[] wifiLocks;
     private NoticeFeed feed;
+    private boolean wasThere; // the standing notification, since it was last put up
+    private JSONObject state = new JSONObject(); // where we are: Alerts.status() in src/gui/alerts.mjs
 
     static boolean isRunning() {
         return running != null;
@@ -92,8 +98,29 @@ public class VoiceService extends Service {
         super.onCreate();
         running = this;
         Notices notices = Notices.get(this);
-        feed = new NoticeFeed(notices::take);
+        feed = new NoticeFeed(note -> {
+            if (!"state".equals(note.optString("kind"))) {
+                notices.take(note);
+                return;
+            }
+            state = note;
+            refresh();
+        });
         feed.start();
+    }
+
+    /** New words in the standing notification, unless the person has swept it away. */
+    private void refresh() {
+        try {
+            NotificationManager nm = getSystemService(NotificationManager.class);
+            boolean there = false;
+            for (StatusBarNotification n : nm.getActiveNotifications()) there |= n.getId() == NOTIFICATION_ID;
+            if (!there && wasThere) return;
+            wasThere |= there;
+            nm.notify(NOTIFICATION_ID, notification());
+        } catch (RuntimeException e) {
+            Log.w(TAG, "notification not changed: " + e);
+        }
     }
 
     /** What was typed into a banner. */
@@ -115,6 +142,11 @@ public class VoiceService extends Service {
             quit();
             return START_NOT_STICKY;
         }
+        if (intent != null && ACTION_MUTE.equals(intent.getAction())) {
+            boolean mute = !state.optBoolean("muted");
+            new Thread(() -> NoticeFeed.mute(mute), "ots3-mute").start(); // the feed then brings the new state
+            return START_STICKY;
+        }
         if (intent != null && ACTION_STOP_SHARING.equals(intent.getAction())) {
             ScreenShare.stopCurrent();
             return START_NOT_STICKY;
@@ -134,6 +166,26 @@ public class VoiceService extends Service {
         return START_STICKY;
     }
 
+    private String title() {
+        String room = state.optString("room");
+        return room.isEmpty() ? getString(R.string.app_name) : room;
+    }
+
+    private String words() {
+        if (sharing) return "正在共享你的屏幕";
+        String server = state.optString("server");
+        switch (state.optString("phase")) {
+            case "connected":
+                return state.optInt("people") + " 人，" + (!state.optBoolean("talking") ? "语音没开，" : state.optBoolean("muted") ? "麦克风关着，" : "") + server;
+            case "reconnecting":
+                return "断线了，正在重连 " + server;
+            case "connecting":
+                return "正在连接 " + server;
+            default:
+                return "没有连接服务器";
+        }
+    }
+
     private Notification notification() {
         NotificationManager nm = getSystemService(NotificationManager.class);
         NotificationChannel channel = new NotificationChannel(CHANNEL, "语音连接", NotificationManager.IMPORTANCE_LOW);
@@ -149,10 +201,21 @@ public class VoiceService extends Service {
 
         Notification.Builder builder = new Notification.Builder(this, CHANNEL)
                 .setSmallIcon(R.drawable.ic_stat_voice)
-                .setContentTitle(getString(R.string.app_name))
-                .setContentText(sharing ? "正在共享你的屏幕" : "语音客户端运行中")
+                .setColor(getColor(R.color.accent))
+                .setContentTitle(title())
+                .setContentText(words())
+                .setShowWhen(false)
+                .setOnlyAlertOnce(true)
+                .setCategory(Notification.CATEGORY_SERVICE)
                 .setOngoing(true)
                 .setContentIntent(open);
+        if ("connected".equals(state.optString("phase")) && state.optBoolean("talking")) {
+            PendingIntent mute = PendingIntent.getService(this, 5,
+                    new Intent(this, VoiceService.class).setAction(ACTION_MUTE),
+                    PendingIntent.FLAG_IMMUTABLE | PendingIntent.FLAG_UPDATE_CURRENT);
+            builder.addAction(new Notification.Action.Builder(null, state.optBoolean("muted") ? "开麦" : "闭麦", mute).build());
+        }
+        if (Build.VERSION.SDK_INT >= 31) builder.setForegroundServiceBehavior(Notification.FOREGROUND_SERVICE_IMMEDIATE);
         if (sharing) {
             PendingIntent stop = PendingIntent.getService(this, 2,
                     new Intent(this, VoiceService.class).setAction(ACTION_STOP_SHARING),
@@ -164,6 +227,7 @@ public class VoiceService extends Service {
 
     private void startInForeground() {
         Notification notification = notification();
+        wasThere = false;
         boolean mic = checkSelfPermission(Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED;
         try {
             if (Build.VERSION.SDK_INT >= 30) {
