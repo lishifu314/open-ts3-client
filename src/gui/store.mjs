@@ -60,6 +60,7 @@ export const DEFAULT_APP_SETTINGS = Object.freeze({
   browserInputDeviceId: "",
   browserOutputDeviceId: "",
   musicUrl: DEFAULT_MUSIC_URL,
+  musicPage: "site", // the 点歌 page: the "site" itself, or our "own" page for it
   transmitMode: "voice",
   saveChats: true,
   pttKey: "",
@@ -130,6 +131,13 @@ export function normalizeContact(raw) {
     volume: Number.isFinite(volume) ? Math.min(200, Math.max(0, Math.round(volume))) : 100,
   };
   return contact.note || contact.friend || contact.muted || contact.quiet || contact.volume !== 100 ? contact : null;
+}
+
+/** Our way into the song-request site: the cookie that the password bought, and which bot it is. */
+export function normalizeSongSite(raw) {
+  if (!isPlainObject(raw) || !/^https?:\/\/[^/\s]{1,200}$/.test(raw.origin ?? "")) return null;
+  const cookies = Object.fromEntries(Object.entries(isPlainObject(raw.cookies) ? raw.cookies : {}).filter(([k, v]) => /^[\w.-]{1,60}$/.test(k) && typeof v === "string" && /^[^\s;,]{1,2000}$/.test(v)).slice(0, 10));
+  return { origin: raw.origin, cookies, bot: /^[0-9a-f-]{36}$/.test(raw.bot ?? "") ? raw.bot : "" };
 }
 
 function normalizeContacts(raw) {
@@ -239,6 +247,7 @@ export function normalizeAppSettings(input = {}) {
       .filter(([id, key]) => /^(built-in|mine|server)\/[^/\\]{1,200}$/.test(id) && typeof key === "string" && key).slice(0, 60).map(([id, key]) => [id, key.slice(0, 60)])),
     stickerMotion: ["once", "off"].includes(raw.stickerMotion) ? raw.stickerMotion : defaults.stickerMotion,
     steady: bool(raw.steady, defaults.steady),
+    musicPage: raw.musicPage === "own" ? "own" : defaults.musicPage,
     voiceStrip: raw.voiceStrip === "channels" ? "channels" : defaults.voiceStrip,
     updates: bool(raw.updates, defaults.updates),
     shareQuality: SHARE_QUALITIES.includes(raw.shareQuality) ? raw.shareQuality : defaults.shareQuality,
@@ -285,7 +294,7 @@ export function normalizeAppSettings(input = {}) {
   return normalized;
 }
 
-const EMPTY = () => ({ version: 1, profiles: [], settings: { ...DEFAULT_APP_SETTINGS }, lastProfileId: null, last: normalizeLast(null), contacts: {}, channelIcons: {} });
+const EMPTY = () => ({ version: 1, profiles: [], settings: { ...DEFAULT_APP_SETTINGS }, lastProfileId: null, last: normalizeLast(null), contacts: {}, channelIcons: {}, songSite: null });
 
 /** Where we were and how, to be there again after the next start. */
 function normalizeLast(raw) {
@@ -326,6 +335,7 @@ export class AppStore {
         last: normalizeLast(parsed?.last),
         contacts: normalizeContacts(parsed?.contacts),
         channelIcons: normalizeChannelIcons(parsed?.channelIcons),
+        songSite: normalizeSongSite(parsed?.songSite),
       };
     } catch (error) {
       if (error?.code !== "ENOENT") {
@@ -372,6 +382,11 @@ export class AppStore {
     if (this.data.lastProfileId === id) this.data.lastProfileId = this.data.profiles[0]?.id ?? null;
     if (this.data.profiles.length !== before) this.save();
     return this.data.profiles.length !== before;
+  }
+
+  setSongSite(value) {
+    this.data.songSite = normalizeSongSite(value);
+    this.save();
   }
 
   updateContact(uid, patch) {

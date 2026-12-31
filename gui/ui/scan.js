@@ -54,8 +54,23 @@ async function decodeFile(file) {
 
 /* ---------------- the camera ---------------- */
 
+/** One after the other: some phones lose the colours of the larger pictures in a web view, and everything is green. */
+const SIZES = [[1280, 720], [640, 480], [1920, 1080]];
+const KEPT = "scan-size"; // which of them was good the last time
+const remembered = () => { try { return Math.min(SIZES.length - 1, Math.max(0, Number(localStorage.getItem(KEPT)) || 0)); } catch { return 0; } };
+
+/**
+ * Whether the two planes with the colours are missing. Then blue is nowhere,
+ * red only where it is very bright, and green is everywhere.
+ */
+export function isGreen({ data }) {
+  let [red, green, blue, n] = [0, 0, 0, 0];
+  for (let i = 0; i < data.length; i += 4) { red += data[i]; green += data[i + 1]; blue = Math.max(blue, data[i + 2]); n += 1; }
+  return n > 0 && blue < 14 && green / n > 70 && green > 2.5 * red;
+}
+
 const CAMERA_WORDS = {
-  NotAllowedError: "没有相机权限。到手机设置里允许 TS3 语音用相机，或者从相册选一张",
+  NotAllowedError: "没有相机权限。到手机设置里允许 TSnow 用相机，或者从相册选一张",
   NotFoundError: "这台设备没有相机，可以从相册选一张",
   NotReadableError: "相机正被别的软件用着，关掉它再试",
 };
@@ -63,6 +78,9 @@ const CAMERA_WORDS = {
 export function openScan() {
   const video = h("video", { playsinline: true, muted: true, autoplay: true });
   video.muted = true;
+  // What is shown is painted from the camera, so that what we check is what is seen.
+  const view = h("canvas", { class: "scan-view", width: 2, height: 2 });
+  const brush = view.getContext("2d");
   const words = h("p", { class: "scan-words" }, "对准二维码");
   const file = h("input", { type: "file", accept: "image/*", hidden: true, onchange: async () => {
     const picked = file.files[0];
@@ -85,7 +103,7 @@ export function openScan() {
 
   const dialog = openDialog({
     title: "扫一扫", cls: "scanner", width: 480, height: 720,
-    body: h("div", { class: "scan" }, video, h("div", { class: "scan-frame" }, h("i")), words,
+    body: h("div", { class: "scan" }, video, view, h("div", { class: "scan-frame" }, h("i")), words,
       h("div", { class: "scan-buttons" }, h("button", { class: "scan-button", onclick: () => file.click() }, h("i", {}, ic("image:fill", 26)), "相册"), light,
         h("button", { class: "scan-button", onclick: () => { dialog.close(); openMyCode(); } }, h("i", {}, ic("qr-code", 26)), "我的二维码")), file),
     onClose: () => { over = true; for (const t of stream?.getTracks() ?? []) t.stop(); video.srcObject = null; },
@@ -100,26 +118,62 @@ export function openScan() {
 
   async function look() {
     for (let turn = 0; !over; turn += 1) {
-      const { videoWidth: w, videoHeight: hi } = video;
-      if (w && !document.hidden) {
+      const { width: w, height: hi } = view;
+      if (w > 2 && !document.hidden) {
         // Mostly the middle, where the frame is; now and then all of it.
         const side = Math.min(w, hi) * (turn % 3 === 2 ? 1 : 0.72);
-        const text = turn % 3 === 2 ? await decode(part(video, 0, 0, w, hi, 960)) : await decode(part(video, (w - side) / 2, (hi - side) / 2, side, side, 560), turn % 2 === 1);
+        const text = turn % 3 === 2 ? await decode(part(view, 0, 0, w, hi, 960)) : await decode(part(view, (w - side) / 2, (hi - side) / 2, side, side, 560), turn % 2 === 1);
         if (text) return void found(text);
       }
       await new Promise((resolve) => { setTimeout(resolve, 90); });
     }
   }
 
+  function paint() {
+    const { videoWidth: w, videoHeight: hi } = video;
+    if (!w) return;
+    if (view.width !== w || view.height !== hi) Object.assign(view, { width: w, height: hi });
+    brush.drawImage(video, 0, 0);
+  }
+  const nextFrame = () => new Promise((resolve) => {
+    const late = setTimeout(resolve, 400);
+    if (video.requestVideoFrameCallback) video.requestVideoFrameCallback(() => { clearTimeout(late); resolve(); });
+    else requestAnimationFrame(() => { clearTimeout(late); resolve(); });
+  });
+  async function show() { while (!over) { paint(); await nextFrame(); } }
+
+  /** Opens the camera at this size. False when the picture has no colours. */
+  async function open([width, height]) {
+    for (const t of stream?.getTracks() ?? []) t.stop();
+    stream = await navigator.mediaDevices.getUserMedia({ audio: false, video: { facingMode: { ideal: "environment" }, width: { ideal: width }, height: { ideal: height } } });
+    if (over) { for (const t of stream.getTracks()) t.stop(); return true; }
+    [track] = stream.getVideoTracks();
+    video.srcObject = stream;
+    await video.play().catch(() => {});
+    let green = 0;
+    for (let i = 0; i < 6 && !over; i += 1) { // the first ones may be black
+      await nextFrame();
+      paint();
+      if (view.width > 2 && isGreen(part(view, 0, 0, view.width, view.height, 48))) green += 1;
+    }
+    return green < 2;
+  }
+
   (async () => {
     try {
       if (!navigator.mediaDevices?.getUserMedia) throw Object.assign(new Error(), { name: "NotFoundError" });
-      stream = await navigator.mediaDevices.getUserMedia({ audio: false, video: { facingMode: { ideal: "environment" }, width: { ideal: 1920 }, height: { ideal: 1080 } } });
-      if (over) { for (const t of stream.getTracks()) t.stop(); return; }
-      [track] = stream.getVideoTracks();
-      video.srcObject = stream;
-      await video.play().catch(() => {});
+      const first = remembered();
+      const order = [first, ...SIZES.keys()].filter((x, i, all) => all.indexOf(x) === i);
+      let good = false;
+      for (const i of order) {
+        good = await open(SIZES[i]);
+        if (over) return;
+        if (good) { try { localStorage.setItem(KEPT, String(i)); } catch { /* not kept */ } break; }
+      }
+      view.classList.toggle("grey", !good); // none has colours: at least not green
+      view.classList.add("on");
       light.hidden = !track.getCapabilities?.().torch;
+      show();
       look();
     } catch (error) {
       words.textContent = CAMERA_WORDS[error.name] ?? `相机打不开：${error.message || error.name}`;
@@ -263,7 +317,7 @@ async function drawCard({ link, title, sub, face, foot }) {
   g.fillText(shorten(foot, W - 180), W / 2, 930);
   g.fillStyle = "rgba(255,255,255,.75)";
   g.font = `500 26px ${FONT}`;
-  g.fillText("TS3 语音", W / 2, 1030);
+  g.fillText("TSnow", W / 2, 1030);
   return canvas;
 }
 
@@ -308,10 +362,10 @@ export function openMyCode(about = "me") {
     const who = S.state.clients.find((c) => c.id === self.id);
     const next = await drawCard(mode === "me" ? {
       link: inviteLink({ server, friend: { uid: self.uid, name: self.nickname } }), title: self.nickname, sub: S.state.server.name || S.state.address,
-      face: who?.avatar ? `/api/avatar?uid=${encodeURIComponent(self.uid)}&hash=${who.avatar}` : "", foot: "用 TS3 语音扫一扫，加我好友",
+      face: who?.avatar ? `/api/avatar?uid=${encodeURIComponent(self.uid)}&hash=${who.avatar}` : "", foot: "用 TSnow 扫一扫，加我好友",
     } : {
       link: inviteLink({ server, channel: { id: ch.id, name: ch.name, password: secrets ? known.channel : "" } }), title: ch.name, sub: S.state.server.name || S.state.address,
-      foot: "用 TS3 语音扫一扫，进这个频道",
+      foot: "用 TSnow 扫一扫，进这个频道",
     });
     if (mine !== serial) return;
     canvas = next;

@@ -77,7 +77,7 @@ final class FileSaver {
         ContentValues values = new ContentValues();
         values.put(MediaStore.Images.Media.DISPLAY_NAME, name);
         values.put(MediaStore.Images.Media.MIME_TYPE, "image/png");
-        values.put(MediaStore.Images.Media.RELATIVE_PATH, Environment.DIRECTORY_PICTURES + "/TS3");
+        values.put(MediaStore.Images.Media.RELATIVE_PATH, Environment.DIRECTORY_PICTURES + "/TSnow");
         Uri target = resolver.insert(MediaStore.Images.Media.EXTERNAL_CONTENT_URI, values);
         if (target == null) throw new IOException("不能写入相册");
         try (OutputStream out = resolver.openOutputStream(target)) {

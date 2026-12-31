@@ -7,7 +7,7 @@ export const OUR_MARK = "open-ts3-client";
 
 export function clientWords({ version = "", platform = "", metaData = "" }) {
   const ours = new RegExp(`^${OUR_MARK}/([\\w.-]{1,20})$`).exec(metaData);
-  if (ours) return `TS3 语音 ${ours[1]}`;
+  if (ours) return `TSnow ${ours[1]}`;
   const plain = String(version).replace(/\s*\[.*$/, "");
   if (plain.includes("?")) return "第三方客户端";
   return [plain, platform].filter(Boolean).join("，");

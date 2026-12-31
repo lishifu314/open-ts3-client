@@ -34,6 +34,7 @@ import {
   normalizeServerAddress,
 } from "./store.mjs";
 import { ChannelLog, ChatStore, isAvatarHash } from "./chat-store.mjs";
+import { SongSite } from "./song-site.mjs";
 import { imageType, putAvatar, takeAvatar } from "./file-store.mjs";
 import { Pictures } from "./pictures.mjs";
 import { Videos } from "./videos.mjs";
@@ -55,7 +56,7 @@ const MAX_CACHED_AVATARS = 200;
 const RESUME_WAITS_MS = [0, 2_000, 5_000, 10_000, 20_000, 30_000, 60_000];
 
 /** Parts of the state that are large and change rarely; see getState(). */
-export const STATE_SECTIONS = Object.freeze(["chat", "logs", "conversations", "groups", "update"]);
+export const STATE_SECTIONS = Object.freeze(["chat", "logs", "conversations", "groups", "songs", "update"]);
 
 function emptySnapshot() {
   return { channels: [], clients: [], source: "none", limitations: [] };
@@ -167,8 +168,16 @@ export class GuiController {
     this.lacksMicrophone = false; // muted only because no microphone could be opened
     this.sounding = null; // { key, ms, at } while a sound of the board goes out
     this.placed = new Map(); // file name -> where this server has the sticker
+    this.songSite = new SongSite({
+      saved: store.data.songSite,
+      save: (songSite) => store.setSongSite(songSite),
+      onChange: () => { this._touch("songs"); this._scheduleBroadcast(20); },
+      names: () => this.snapshot.clients.map((c) => c.nickname ?? ""),
+      me: () => this.client?.nickname || this.activeProfile?.nickname || "",
+    });
     this.updates = new Updates({ platform, dir: this._dataDir("updates"), onChange: () => { this._touch("update"); this._scheduleBroadcast(20); } });
     this.updates.follow(this.settings.updates);
+    this.songSite.open(this.settings.musicUrl);
     this.alerts = new Alerts(this);
     this.resuming = false; // on the way back to the last server after the start
     this.voiceWaits = false; // for the page, which has the microphone
@@ -364,6 +373,7 @@ export class GuiController {
       logs: () => this.logs.map((entry) => ({ ...entry })),
       conversations: () => this._conversations(),
       groups: () => this._groups(),
+      songs: () => this.songSite.state(),
       update: () => this.updates.found,
     };
     for (const name of STATE_SECTIONS) {
@@ -1373,7 +1383,7 @@ export class GuiController {
     stringField(payload, "muteKey", next, 40);
     stringField(payload, "globalMuteKey", next, 60);
     // Checked by normalizeAppSettings: what does not fit becomes the default.
-    for (const key of ["channelNotices", "stickerMotion", "steady", "voiceStrip", "snow", "snowColor", "backColor", "accentColor", "uiScale", "soundVolume", "overlay", "overlayCorner", "soundGain", "soundKeys", "shareQuality", "stunServers", "turnServer", "turnUser", "turnPassword"]) {
+    for (const key of ["channelNotices", "musicPage", "stickerMotion", "steady", "voiceStrip", "snow", "snowColor", "backColor", "accentColor", "uiScale", "soundVolume", "overlay", "overlayCorner", "soundGain", "soundKeys", "shareQuality", "stunServers", "turnServer", "turnUser", "turnPassword"]) {
       if (Object.hasOwn(payload, key)) next[key] = payload[key];
     }
     for (const key of ["snowfall", "sounds", "notify", "showPictures", "closeToTray", "updates", "autoConnect"]) booleanField(payload, key, next);
@@ -1661,6 +1671,7 @@ export class GuiController {
   setMusicUrl(value) {
     const musicUrl = normalizeMusicUrl(value);
     this.settings = this.store.updateSettings({ ...this.settings, musicUrl });
+    this.songSite.open(musicUrl);
     this._emitNow();
     return musicUrl;
   }
@@ -1683,6 +1694,7 @@ export class GuiController {
     await this.disconnect().catch(() => {});
     this._saveChats();
     await this.videos.close().catch(() => {});
+    this.songSite.close();
     await this.voiceOp.catch(() => {});
     await this.audioBridge?.close().catch(() => {});
     await this.nativePlayback?.close().catch(() => {});

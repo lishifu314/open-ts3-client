@@ -16,6 +16,7 @@ import { onSignal, forgetShares, renderShareBar, renderStage, resetShares, wireS
 import { onAlert, renderAlerts } from "./ui/alerts.js";
 import { renderPhone } from "./ui/phone.js";
 import { openMyCode, openScan, renderLinks } from "./ui/scan.js";
+import { closeSongs, isOwn, openSongMenu, renderSongs } from "./ui/songs.js";
 import { renderSounds } from "./ui/sounds.js";
 import { stripHere, wireStrip } from "./ui/strips.js";
 import { renderPages, wireSwipes } from "./ui/swipe.js";
@@ -89,6 +90,9 @@ function plusMenu(e, first, code) {
 /* ---------------- song requests ---------------- */
 
 function renderMusic() {
+  renderSongs();
+  $("musicReload").hidden = isOwn();
+  $("songMenu").hidden = !isOwn();
   const url = S.state.settings.musicUrl;
   const { phase, detail } = music.status;
   const failed = phase === "error";
@@ -102,8 +106,8 @@ function renderMusic() {
 
 /** The site is a native view above this page: it goes away under anything that opens, and while the pages move. */
 function placeMusic() {
-  const there = S.local.page === "music" && !overlayOpen() && !(S.local.panelOpen && !panelDocked());
-  music.set({ place: !there ? "away" : S.local.sliding ? "moving" : "here", url: S.state.settings.musicUrl });
+  const there = S.local.page === "music" && !isOwn() && !overlayOpen() && !(S.local.panelOpen && !panelDocked());
+  music.set({ place: !there ? "away" : S.local.sliding ? "moving" : "here", url: isOwn() ? "" : S.state.settings.musicUrl });
 }
 
 /* ---------------- pokes, whispers, kicks ---------------- */
@@ -158,7 +162,7 @@ function renderAll() {
     badge.textContent = badges[tab.dataset.page] > 99 ? "99+" : String(badges[tab.dataset.page] || "");
   }
   const unread = badges.channels + badges.private;
-  document.title = unread ? `(${unread}) TS3 语音` : "TS3 语音";
+  document.title = unread ? `(${unread}) TSnow` : "TSnow";
 
   const show = (id, visible) => { $(id).hidden = !visible; };
   // On a phone all pages lie side by side, and a finger may move to the next one at any time.
@@ -205,7 +209,7 @@ function renderAll() {
 function goBack() {
   if (closeTop()) return true;
   if (S.local.panelOpen) openPanel(false);
-  else if (closeExtras()) return true;
+  else if (closeExtras() || closeSongs()) return true;
   else if (S.local.chatOpen && isPhone()) showChat(false);
   else if (S.local.page !== "channels") setPage("channels");
   else if (!online() && S.local.formOpen && S.state?.profiles.length) { S.local.formOpen = false; render(); } else return false;
@@ -244,6 +248,7 @@ function wire() {
   $("scrim").addEventListener("click", () => openPanel(false));
   $("musicRetry").addEventListener("click", () => music.reload());
   $("musicReload").addEventListener("click", () => music.reload());
+  $("songMenu").addEventListener("click", openSongMenu);
   for (const input of document.querySelectorAll(".search input")) input.addEventListener("input", () => { S.local.search = input.value; render(); });
   for (const button of document.querySelectorAll(".search-open")) {
     button.addEventListener("click", () => { const box = button.closest(".list-col").querySelector(".search"); box.classList.toggle("open"); if (box.classList.contains("open")) box.querySelector("input").focus(); else { box.querySelector("input").value = ""; S.local.search = ""; render(); } });

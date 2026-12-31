@@ -108,7 +108,7 @@ public class MainActivity extends Activity implements NodeRuntime.Listener {
         status.setTextSize(16);
         status.setGravity(Gravity.CENTER);
         status.setPadding(48, 48, 48, 24);
-        status.setText("正在启动 TS3 语音后端…");
+        status.setText("正在启动 TSnow…");
 
         Button copy = new Button(this);
         copy.setText("复制错误信息");
@@ -139,7 +139,7 @@ public class MainActivity extends Activity implements NodeRuntime.Listener {
     private void copyStatus() {
         ClipboardManager clipboard = getSystemService(ClipboardManager.class);
         if (clipboard == null) return;
-        clipboard.setPrimaryClip(ClipData.newPlainText("TS3 语音错误信息", status.getText()));
+        clipboard.setPrimaryClip(ClipData.newPlainText("TSnow 错误信息", status.getText()));
         // Android 13+ shows its own confirmation.
         if (Build.VERSION.SDK_INT < 33) Toast.makeText(this, "已复制", Toast.LENGTH_SHORT).show();
     }

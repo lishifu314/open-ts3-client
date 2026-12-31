@@ -348,7 +348,9 @@ function openWindows() {
 
 function openMusicSite() {
   const url = h("input", { class: "text-input", type: "url", value: S.state.settings.musicUrl, placeholder: "https://", "aria-label": "点歌站网址" });
-  openDialog({ title: "点歌站", width: 460, sheet: true, body: [url, hint("留空就不显示“点歌”。")], ok: { text: "保存", run: () => api("/api/music-url", { url: url.value.trim() }) } });
+  const { musicPage } = S.state.settings;
+  openDialog({ title: "点歌站", width: 460, sheet: true, body: [url, hint("留空就不显示“点歌”。"),
+    group("点歌页", segmented([{ value: "own", text: "原生" }, { value: "site", text: "网站" }], musicPage, (page) => save({ musicPage: page }), "用哪一种点歌页面"), hint("点歌页最上面也能切换。两种用的是同一个队列。"))], ok: { text: "保存", run: () => api("/api/music-url", { url: url.value.trim() }) } });
 }
 
 function openHistory() {

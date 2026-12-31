@@ -737,6 +737,18 @@ export const ACTIONS = {
 
   /* ---- new versions ---- */
 
+  /* ---- song requests: song-site.mjs ---- */
+
+  "songs-watch": (c, p) => { c.songSite.watch(Boolean(p.on)); },
+  async "songs-login"(c, p) { await c.songSite.login(text(p.password, "口令", { max: 300 })); return {}; },
+  async "songs-borrow"(c, p) { return { inside: await c.songSite.borrow(p.cookies) }; },
+  "songs-logout": (c) => { c.songSite.logout(); },
+  async "songs-bot"(c, p) { await c.songSite.useBot(p.id); return {}; },
+  "song-order": (c, p) => c.songSite.order(String(p.what), p.value),
+  "song-search": (c, p) => c.songSite.search({ query: p.query, source: String(p.source ?? ""), offset: p.offset }),
+  "song-history": (c) => c.songSite.history(),
+  async "song-lyrics"(c, p) { return { lines: await c.songSite.lyrics(String(p.key)) }; },
+
   "alert-test": (c) => { c.alerts.test(8000); },
   "update-check": async (c) => ({ found: await c.updates.check() }),
   "update-download": (c) => { c.updates.download(); },

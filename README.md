@@ -1,6 +1,6 @@
-# open-ts3-client
+# TSnow
 
-TeamSpeak 3 和 6 的第三方安卓客户端，雪花主题界面。
+TeamSpeak 3 和 6 的第三方安卓客户端，雪花主题界面。项目名还是 open-ts3-client。
 
 **下载**：[最新版本](https://github.com/lishifu314/open-ts3-client/releases/latest)。下 `-android.apk`，Android 8 以上能用。每一版更新了什么见 [更新记录](CHANGELOG.md)。
 
@@ -146,11 +146,21 @@ docker run -d --name turn --restart unless-stopped --network host coturn/coturn 
 - 手指不能缩放页面，大小只由“界面大小”决定。
 - 窗口窄于 1060 px 时，右侧的语音面板改为从下面弹出。
 - 手机上一次只显示一屏，四个页面并排放在一个会停靠的横向滚动区里（`gui/ui/swipe.js`），由浏览器自己滚；返回键逐层退回，退到频道列表后转到后台，语音不断。
-- “点歌”页里是网站本来的样子，只有外框是雪花风格。它显示设置里的点歌站网址（只接受 https，留空则隐藏这一页）。自己打包时可以在项目根目录放一个 `defaults.local.json`，写 `{ "musicUrl": "https://…" }`，装好就带着这个网址；这个文件不进仓库。它不是 iframe：点歌站禁止被内嵌
+- “点歌”页有两种，最上面切换，或者在 我 → 点歌站 里选：**网站**是网站本来的样子，**原生**是自己的界面，见下面一节。网站那一种显示设置里的点歌站网址（只接受 https，留空则隐藏这一页）。自己打包时可以在项目根目录放一个 `defaults.local.json`，写 `{ "musicUrl": "https://…" }`，装好就带着这个网址；这个文件不进仓库。它不是 iframe：点歌站禁止被内嵌
   （`X-Frame-Options: DENY`），登录 Cookie 又是 `SameSite=Lax`。桌面端由 `electron/music-view.mjs` 用独立的
   `WebContentsView` 显示，安卓由 `MusicPanel.java` 用第二个 WebView 显示；页面只通过 `gui/music-host.js` 告诉外壳位置。
 - 点歌站有单独的存储，登录会保留；它没有麦克风权限，也访问不到本机语音接口。切到别的页面时会隐藏，安卓上还会暂停。
 - 手机上翻页时，滑动的是点歌页的一张截图（`SitePicture.java`），停稳了才换成真网站（`MusicPanel.java`）：另一个 WebView 跟不上手指，叫醒它也要一会儿。启动几秒后会先在后台把网站打开。点隔得远的标签时直接过去，不经过中间的页（`gui/ui/swipe.js`）。
+
+### 原生点歌页
+
+- 点歌站是 [tsmusicbot](https://github.com/ZHANGTIANYAO1/teamspeak-music-bot)，前面可以有一道口令门，没有也行。`src/gui/song-site.mjs` 替页面去问它：页面自己带不了它的 Cookie，也显示不了它的封面。
+- 口令只用来换登录 Cookie（`POST /login`），换到以后存在配置文件里，口令不存。在手机上，网站页登录过的 Cookie 会直接拿来用（`OTS3Shell.musicCookies`）。
+- 只在有人看着点歌页时才去问，放歌时每 2.5 秒一次，没放歌时 6 秒一次；切走、锁屏就停。平时只问 `/api/bot` 里的当前这首，换歌、队列长短变了或者过了 20 秒才读整个队列，它有几十 KB。
+- 哪一个机器人是自己查出来的：先问 `/api/bot`，不行就从网站的页面里找编号，再不行会让人填。
+- 删歌和跳到某一首之前会先看一眼最新的队列，按歌找位置，免得别人刚动过队列就删错。
+- 歌单、导入和 AI 点歌还没做，要用就切到网站页。
+- 代码：`gui/ui/songs.js` 是页面，`src/gui/song-lyrics.mjs` 读各种格式的歌词。
 
 ### GUI 音频（第 2 轮）
 

@@ -39,7 +39,7 @@ test("the same server under another address", () => {
 
 test("clients in words", () => {
   assert.equal(clientWords({ version: "3.?.? [Build: 5680278000]", platform: "Windows" }), "第三方客户端");
-  assert.equal(clientWords({ version: "3.?.? [Build: 5680278000]", platform: "Windows", metaData: "open-ts3-client/0.9.0" }), "TS3 语音 0.9.0");
+  assert.equal(clientWords({ version: "3.?.? [Build: 5680278000]", platform: "Windows", metaData: "open-ts3-client/0.9.0" }), "TSnow 0.9.0");
   assert.equal(clientWords({ version: "3.6.2 [Build: 1690976575]", platform: "Android" }), "3.6.2，Android");
   assert.equal(clientWords({ version: "6.0.0-beta3 [Build: 1]", platform: "Windows", metaData: "open-ts3-client/<b>" }), "6.0.0-beta3，Windows");
   assert.equal(clientWords({}), "");

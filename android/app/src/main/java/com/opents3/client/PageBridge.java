@@ -5,6 +5,7 @@ import android.os.Handler;
 import android.os.Looper;
 import android.util.Base64;
 import android.util.Log;
+import android.webkit.CookieManager;
 import android.webkit.JavascriptInterface;
 import android.webkit.WebView;
 
@@ -66,6 +67,13 @@ final class PageBridge {
     @JavascriptInterface
     public void musicReload() {
         main.post(music::reload);
+    }
+
+    /** Our way into the song site, from its own page: gui/ui/songs.js asks with the same address. */
+    @JavascriptInterface
+    public String musicCookies(String url) {
+        String cookies = url != null && url.startsWith("https://") ? CookieManager.getInstance().getCookie(url) : null;
+        return cookies == null ? "" : cookies;
     }
 
     /* ---- gui/ui/theme.js ---- */

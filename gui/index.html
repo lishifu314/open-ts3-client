@@ -4,14 +4,14 @@
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1, minimum-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover" />
   <meta name="color-scheme" content="dark" />
-  <title>TS3 语音</title>
+  <title>TSnow</title>
   <link rel="icon" href="data:," />
   <link rel="stylesheet" href="styles.css" />
 </head>
 <body>
   <!-- 壁纸：雪花图案当遮罩，颜色来自后面的渐变 -->
   <div class="wall" aria-hidden="true"><i></i></div>
-  <div class="titlebar" aria-hidden="true">TS3 语音</div>
+  <div class="titlebar" aria-hidden="true">TSnow</div>
 
   <div id="app" class="app" data-page="channels" data-online="false">
     <!-- 电脑：左侧导航 -->
@@ -30,7 +30,7 @@
           <section id="login" class="login" hidden>
             <div class="login-box glass">
               <span class="login-mark" data-ic="snowflake:fill" data-size="40"></span>
-              <h1>TS3 语音</h1>
+              <h1>TSnow</h1>
               <p id="loginStatus" class="quiet"></p>
               <p id="connectError" class="dlg-error" role="alert" hidden></p>
               <button type="button" id="connectStop" class="soft-btn" hidden>先不连了</button>
@@ -89,7 +89,9 @@
           <section id="musicView" class="music-view" aria-label="点歌" hidden>
             <header class="music-head">
               <h1>点歌</h1>
+              <div id="musicKind"></div>
               <button id="musicReload" class="round" aria-label="重新加载" title="重新加载" data-ic="arrow-clockwise" data-size="20"></button>
+              <button id="songMenu" class="round" aria-label="更多" title="更多" data-ic="dots-three-vertical" data-size="20"></button>
             </header>
             <div id="musicSlot" class="music-slot">
               <div>
@@ -99,6 +101,7 @@
                 <a id="musicOpen" class="pill" target="_blank" rel="noopener" hidden>用浏览器打开</a>
               </div>
             </div>
+            <div id="songPage" class="song-page" hidden></div>
           </section>
 
           <!-- 我和设置 -->
@@ -156,5 +159,7 @@
 
   <div id="toasts" class="toasts" popover="manual"></div>
   <script type="module" src="app.js"></script>
-</body>
+    <!-- 相机画面丢了颜色时，从剩下的绿色里算回明暗：gui/ui/scan.js -->
+    <svg width="0" height="0" aria-hidden="true" style="position:absolute"><filter id="without-colours" color-interpolation-filters="sRGB"><feColorMatrix values="2 1.5 0 0 -.9 2 1.5 0 0 -.9 2 1.5 0 0 -.9 0 0 0 1 0"/></filter></svg>
+  </body>
 </html>

@@ -181,6 +181,11 @@ export async function createGuiServer({
         const body = await readJsonBody(req);
         return sendJson(res, 200, { ok: true, ...controller.importIdentity(body.identity, body.profileID) });
       }
+      case "GET /api/song-cover": {
+        const image = await controller.songSite.cover(url.searchParams.get("key") ?? "").catch(() => null);
+        if (!image) throw new HttpError(404, "没有封面");
+        return sendImage(res, image.data, image.type, true); // the key is made from its address
+      }
       case "GET /api/sticker": {
         const { data, type } = controller.stickers.read(url.searchParams.get("id") ?? "");
         return sendImage(res, data, type, true); // the id is made from the content
