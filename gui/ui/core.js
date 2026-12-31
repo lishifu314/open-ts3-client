@@ -64,6 +64,8 @@ export function iconButton(name, label, onclick, props = {}) {
 
 export const lite = () => document.body.dataset.platform === "android";
 export const isPhone = () => window.matchMedia("(max-width: 760px)").matches;
+/** Fingers and the phone's own album: also a tablet held sideways, which is as wide as a window. */
+export const byTouch = () => lite() || isPhone();
 /** Wide windows keep the voice panel open on the right; elsewhere it is a sheet. */
 export const panelDocked = () => window.matchMedia("(min-width: 1180px)").matches;
 

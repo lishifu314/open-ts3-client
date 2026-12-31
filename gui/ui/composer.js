@@ -1,6 +1,6 @@
 // The input under a conversation: text, files, what is being answered, and
 // calling people with @.
-import { S, act, api, avatar, bytes, changed, channelById, clientByUid, h, hereId, ic, iconButton, isPhone, noteOf, render, selfId } from "./core.js";
+import { S, act, api, avatar, byTouch, bytes, changed, channelById, clientByUid, h, hereId, ic, iconButton, isPhone, noteOf, render, selfId } from "./core.js";
 import { fail, hint, line, openDialog, openMenu, toast } from "./overlay.js";
 import { fileLink, thumbOf } from "./bbcode.js";
 import { uploadTo } from "./files.js";
@@ -158,7 +158,7 @@ function choose(props) {
 }
 
 function attach(e) {
-  if (!isPhone()) return void $("fileInput").click();
+  if (!byTouch()) return void $("fileInput").click();
   const r = e.currentTarget.getBoundingClientRect();
   openMenu([
     { icon: "images", text: "相册里的图片和视频", run: () => choose({ accept: "image/*,video/*", multiple: true }) },

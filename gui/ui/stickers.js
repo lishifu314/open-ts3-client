@@ -1,6 +1,6 @@
 // The panel with emoji and stickers. Stickers are the drawn snowflakes, our own
 // pictures on this device, and the collection that a server shares.
-import { act, bytes, h, ic, isPhone } from "./core.js";
+import { act, byTouch, bytes, h, ic, isPhone } from "./core.js";
 import { ask, attempt, fail, onHold, openMenu, openRowMenu, segmented, toast } from "./overlay.js";
 import { fileLink, pictureHref, snowSrc } from "./bbcode.js";
 import { insert, say } from "./composer.js";
@@ -88,7 +88,7 @@ const drawings = {
       const node = tile({ dataset: { sticker: "mine", id: s.id }, onclick: () => sendSticker(async () => linkTo(await act("sticker-place", { id: s.id })), node) }, `/api/sticker?id=${s.id}`, "");
       return node;
     })),
-    h("p", { class: "hint" }, mine.length ? "发出去的会存一份在服务器的频道文件里。" : `点加号放图片进来，或者在聊天里${isPhone() ? "长按" : "右键点"}别人发的图，选“添加到表情”。`),
+    h("p", { class: "hint" }, mine.length ? "发出去的会存一份在服务器的频道文件里。" : `点加号放图片进来，或者在聊天里${byTouch() ? "长按" : "右键点"}别人发的图，选“添加到表情”。`),
   ],
   server: () => [
     h("div", { class: "sticker-grid" }, adder(() => addPictures("server")), (shared?.files ?? []).map((f) => {

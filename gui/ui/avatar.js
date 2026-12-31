@@ -1,5 +1,5 @@
 // Choose, crop and upload an avatar.
-import { S, act, clientById, h, ic, isPhone, selfId } from "./core.js";
+import { S, act, byTouch, clientById, h, ic, selfId } from "./core.js";
 import { ask, attempt, openDialog, slider, toast } from "./overlay.js";
 
 const VIEW = 320; // size of the crop square on screen, CSS px
@@ -40,7 +40,7 @@ export async function openAvatar() {
   const stage = h("div", { class: "crop" }, canvas, h("span", { class: "crop-ring" }), empty);
   const zoom = slider({ min: 100, max: 400, value: 100, label: "缩放", oninput: (v) => { scale = v / 100; update(); } });
   const previews = [56, 40, 28].map((s) => h("canvas", { width: s * 2, height: s * 2, style: `width:${s}px;height:${s}px` }));
-  const note = h("p", { class: "hint center" }, isPhone() ? "" : "也可以把图片拖进来");
+  const note = h("p", { class: "hint center" }, byTouch() ? "" : "也可以把图片拖进来");
   const controls = h("div", { class: "crop-controls glass" }, ic("image", 18), zoom, ic("image", 26), h("button", { class: "round flat", "aria-label": "旋转", title: "旋转", onclick: () => { turn = (turn + 1) % 4; update(); } }, ic("arrow-clockwise", 22)));
 
   function draw(target, size) {

@@ -1,6 +1,6 @@
 // The sound board: one tap, and everybody in the channel hears it. Where the
 // sounds are and how they go out: src/gui/sounds.mjs and src/voice-client.mjs.
-import { S, act, changed, h, ic, isPhone, setVoice } from "./core.js";
+import { S, act, byTouch, changed, h, ic, setVoice } from "./core.js";
 import { ask, attempt, fail, hint, onHold, openDialog, openMenu, segmented, slider, toast } from "./overlay.js";
 import { keyName } from "./keys.js";
 import { openCutter } from "./sound-cutter.js";
@@ -68,7 +68,7 @@ function draw() {
   const add = tab === "built-in" ? null : h("button", { class: "sound-tile add", onclick: pick }, h("span", { class: "sound-sign" }, ic("plus:bold", 26)), h("b", {}, "添加"));
   const words = {
     "built-in": "点一下放给大家听，再点一下停。",
-    mine: mine.length ? `${isPhone() ? "长按" : "右键点"}可以改名、放到服务器。` : "点“添加”，从音乐或视频文件里截一段。只存在这台设备上。",
+    mine: mine.length ? `${byTouch() ? "长按" : "右键点"}可以改名、放到服务器。` : "点“添加”，从音乐或视频文件里截一段。只存在这台设备上。",
     server: problem || (!shared ? "正在读取…" : shared.length ? "这台服务器上的人都能用，也都能往里放。" : "这台服务器上的人共用的音效。点“添加”放第一个进来。"),
   }[tab];
   board.pane.replaceChildren(h("div", { class: "sound-grid" }, add, list.map((sound) => tileOf(tab, sound))), hint(words, "center"));
