@@ -167,7 +167,7 @@ export function renderPages() {
   const key = `${names} ${pager.node.clientWidth} ${$("tabs").offsetWidth}`;
   const fresh = key !== laid; // turned, connected, or just started: no movement, it is simply there
   laid = key;
-  if (fresh || page !== S.local.page) pager.go(Math.max(0, names.indexOf(S.local.page)), !fresh);
+  if (fresh || page !== S.local.page) pager.go(Math.max(0, names.indexOf(S.local.page)), !fresh && !(open && S.local.chatOpen));
   if (fresh || open !== S.local.chatOpen) stack.go(S.local.chatOpen ? 1 : 0, !fresh);
   page = S.local.page;
   open = S.local.chatOpen;

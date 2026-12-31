@@ -86,7 +86,7 @@ function notify(n) {
 /** Called once for each thing that src/gui/alerts.mjs tells. */
 export function onAlert(n) {
   if (n.notify) window.OTS3Shell?.notice?.(JSON.stringify(n)); // the second way, should the first one sleep: Notices.java
-  if (!S.state) return;
+  if (!S.state || n.kind === "recalled") return; // that one is only for the phone
   const away = unseen();
   const read = !away && reading(n.uid);
   if (n.sound && !n.quiet && !(away && byPhone()) && !(read && n.kind === "channel")) play(n.sound);

@@ -281,6 +281,13 @@ export const ACTIONS = {
     return { delivered: "offline" };
   },
 
+  /* ---- between those who use this app: side-notes.mjs ---- */
+
+  recall: (c, p) => c.sideNotes.recall({ id: p.id, uid: String(p.uid ?? "") }),
+  react: async (c, p) => { await c.sideNotes.react({ id: p.id, uid: String(p.uid ?? ""), sign: String(p.sign ?? "") }); return {}; },
+  typing: async (c, p) => { c._connected(); await c.sideNotes.writing(String(p.uid ?? "")); return {}; },
+  sleep: (c, p) => { c._connected(); c.sleepIn(p.minutes); return {}; },
+
   async "chat-read"(c, p) {
     c.readPrivate(String(p.uid ?? ""));
     return {};

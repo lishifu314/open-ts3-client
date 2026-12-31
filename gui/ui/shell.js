@@ -3,14 +3,14 @@
 import { S, isPhone, render } from "./core.js";
 import { overlayOpen, toast } from "./overlay.js";
 
+function leave(page, chatOpen = false) {
+  if (S.local.page === page) return;
+  Object.assign(S.local, { page, chatOpen, panelOpen: false, search: "" });
+  for (const input of document.querySelectorAll(".search input")) input.value = "";
+}
+
 export function setPage(page) {
-  if (S.local.page !== page) {
-    S.local.page = page;
-    S.local.chatOpen = false;
-    S.local.panelOpen = false;
-    S.local.search = "";
-    for (const input of document.querySelectorAll(".search input")) input.value = "";
-  }
+  leave(page);
   render();
 }
 
@@ -26,7 +26,8 @@ export function openPrivate(uid, name = "") {
   if (!uid) return void toast("这个人没有唯一标识，不能私聊", { tone: "bad" });
   S.local.peer = uid;
   S.local.peerName = name;
-  setPage("private");
+  leave("private", true); // at once: from the chat of a channel nothing moves to and fro
+  S.local.panelOpen = false;
   showChat(true);
   if (!isPhone() && !overlayOpen()) document.getElementById("chatInput").focus();
 }

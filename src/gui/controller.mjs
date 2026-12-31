@@ -47,6 +47,7 @@ import { Updates } from "./updates.mjs";
 import { Alerts } from "./alerts.mjs";
 import { NowPlaying } from "./now-playing.mjs";
 import { OUR_MARK } from "./client-words.mjs";
+import { SideNotes } from "./side-notes.mjs";
 
 const MAX_LOGS = 200;
 const MAX_NOTICES = 30;
@@ -153,6 +154,9 @@ export class GuiController {
     this.notices = []; // pokes, whispers and kicks that the UI shows once
     this.noticeSeq = 0;
     this.away = null; // { message } while away
+    this.sideNotes = new SideNotes(this);
+    this.sleepAt = 0; // when we go by ourselves, for those who fall asleep with the music
+    this.sleepTimer = null;
     this.whisper = null; // { clientIDs, channelIDs } while whispering
     this.whispersIn = new Map();
     this.mutedClients = new Set();
@@ -415,6 +419,8 @@ export class GuiController {
             away: this.away ? { ...this.away } : null,
           }
         : null,
+      typing: this.sideNotes.typists(),
+      sleepAt: this.sleepAt,
       streams: this.share?.state() ?? { supported: false, list: [], mine: null, watching: [] },
       permissions: this.ownPermissions,
       whisper: this.whisper,
@@ -547,6 +553,7 @@ export class GuiController {
     const uid = event.invokerUID || this._clientUID(event.invokerID);
     if (kind === "private") {
       if (!uid) return;
+      this.sideNotes.arrived(uid);
       this._addPrivate(uid, event.invokerName, { text: event.message });
       this.alerts.private(uid, safeDisplay(event.invokerName, 80), event.message);
       return;
@@ -994,6 +1001,9 @@ export class GuiController {
 
   /** State that belongs to one connection only. */
   _forgetSession() {
+    this.sideNotes.reset();
+    clearTimeout(this.sleepTimer);
+    this.sleepAt = 0;
     this.channelPasswords.clear();
     this.placed.clear();
     this.homeChannel = 0;
@@ -1015,6 +1025,22 @@ export class GuiController {
     this._saveChats();
     this._forgetSession();
     this.notices = kicks; // still worth showing on the sign-in page
+  }
+
+  /** Leave after so many minutes; 0 stays. */
+  sleepIn(minutes) {
+    const wait = Math.min(12 * 60, Math.max(0, Math.round(Number(minutes) || 0))) * 60_000;
+    clearTimeout(this.sleepTimer);
+    this.sleepAt = wait ? Date.now() + wait : 0;
+    if (wait) {
+      this.sleepTimer = setTimeout(() => {
+        this.sleepAt = 0;
+        this.addLog("info", "睡眠定时到了，已断开");
+        this.disconnect().catch(() => {});
+      }, wait);
+      this.sleepTimer.unref?.();
+    }
+    this._emitNow();
   }
 
   /** After every (re)connect: see the people in all channels, and what we may do. */
@@ -1040,6 +1066,8 @@ export class GuiController {
     };
 
     add("textMessage", (event) => this._handleTextMessage(client, event));
+    add("pluginCommand", (event) => this.sideNotes.onCommand(event));
+    add("clientChatComposing", (event) => this.sideNotes.onTyping(event));
     add("viewChanged", () => this._scheduleSnapshotRefresh(90));
     add("viewReady", () => this._scheduleSnapshotRefresh(60));
     add("clientEnter", (event) => {
@@ -1385,7 +1413,7 @@ export class GuiController {
     stringField(payload, "muteKey", next, 40);
     stringField(payload, "globalMuteKey", next, 60);
     // Checked by normalizeAppSettings: what does not fit becomes the default.
-    for (const key of ["channelNotices", "musicPage", "stickerMotion", "steady", "voiceStrip", "snow", "snowColor", "backColor", "accentColor", "uiScale", "soundVolume", "overlay", "overlayCorner", "soundGain", "soundKeys", "shareQuality", "stunServers", "turnServer", "turnUser", "turnPassword"]) {
+    for (const key of ["channelNotices", "musicPage", "stickerMotion", "steady", "look", "snow", "snowColor", "backColor", "accentColor", "uiScale", "soundVolume", "overlay", "overlayCorner", "soundGain", "soundKeys", "shareQuality", "stunServers", "turnServer", "turnUser", "turnPassword"]) {
       if (Object.hasOwn(payload, key)) next[key] = payload[key];
     }
     for (const key of ["snowfall", "sounds", "notify", "showPictures", "closeToTray", "updates", "autoConnect"]) booleanField(payload, key, next);

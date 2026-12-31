@@ -7,6 +7,7 @@ import { openFiles } from "./files.js";
 import { openPermissions } from "./perms.js";
 import { showChat } from "./shell.js";
 import { streamOf } from "./share.js";
+import { renderRoom } from "./room.js";
 import { bandwidth, codecName, codecText } from "./codec.js";
 
 const $ = (id) => document.getElementById(id);
@@ -95,20 +96,6 @@ function channelRow(ch, depth, members) {
   return parts;
 }
 
-/** The channel we are in, on top, with everybody in it. */
-function hereCard(ch, members) {
-  const box = h("section", { class: "here", dataset: { channel: ch.id } },
-    h("header", {},
-      h("button", { class: "chan-main", onclick: () => showChat(true) }, tile(channelLook(ch), 46),
-        h("span", { class: "line-text" }, h("b", {}, ch.name), h("small", {}, ch.topic || `${members.length} 人在这里`))),
-      h("button", { class: "here-chat glass", "aria-label": S.local.unread ? `打开频道聊天，${S.local.unread} 条未读` : "打开频道聊天", onclick: () => showChat(true) },
-        ic("chat-teardrop-text", 20), S.local.called ? h("b", { class: "badge", title: "有人叫你" }, "@") : null, S.local.unread ? h("b", { class: "badge" }, String(S.local.unread)) : null)),
-    h("div", { class: "here-people" }, members.map((m) => memberRow(m))));
-  onHold(box.querySelector("header"), (e, touch) => channelMenu(ch, box.querySelector("header"), e, touch));
-  acceptDrop(box, ch);
-  return box;
-}
-
 function acceptDrop(node, ch) {
   const has = (e) => e.dataTransfer?.types.includes("application/x-ts-client");
   node.addEventListener("dragover", (e) => { if (has(e)) { e.preventDefault(); node.classList.add("drop"); } });
@@ -157,7 +144,8 @@ export function renderChannels() {
   const pane = $("channelTree");
   const top = pane.scrollTop;
   const notes = S.state.limitations.length ? h("p", { class: "empty small" }, "你的权限只能看到一部分频道和人") : "";
-  pane.replaceChildren(here && !query ? hereCard(here, peopleIn(here.id)) : "", ...cards,
+  const heading = cards.some((x) => x.classList.contains("card")) && !cards[0]?.classList.contains("label") && here && !query ? h("h3", { class: "label" }, "别的频道") : "";
+  pane.replaceChildren(here && !query ? renderRoom(here, peopleIn(here.id)) : "", heading, ...cards,
     cards.some((c) => c.classList.contains("card")) || !query ? "" : h("p", { class: "empty" }, "没有找到频道或人"), notes);
   pane.scrollTop = top;
 }
@@ -194,10 +182,11 @@ async function join(ch) {
 
 const deletePermission = (ch) => (ch.isPermanent ? "b_channel_delete_permanent" : ch.isSemiPermanent ? "b_channel_delete_semi_permanent" : "b_channel_delete_temporary");
 
-export function channelMenu(ch, row, event, touch = false) {
+/** What can be done with a channel. */
+export function channelItems(ch) {
   const here = ch.id === hereId();
   const inMine = people().filter((c) => c.channelID === hereId() && c.id !== selfId()).length;
-  const items = [
+  return [
     here ? null : { icon: "sign-in", text: "进入频道", run: () => enter(ch) },
     here ? { icon: "chat-teardrop-text", text: "打开聊天", run: () => showChat(true) } : null,
     !here && inMine && can("i_client_move_power") ? { icon: "users-three", text: "把这边的人都带过去", run: () => moveEveryone(ch) } : null,
@@ -212,6 +201,10 @@ export function channelMenu(ch, row, event, touch = false) {
     can(deletePermission(ch)) ? "-" : null,
     can(deletePermission(ch)) ? { icon: "trash", text: "删除频道", danger: true, run: () => removeChannel(ch) } : null,
   ];
+}
+
+export function channelMenu(ch, row, event, touch = false) {
+  const items = channelItems(ch);
   if (touch || isPhone()) openRowMenu(row, items);
   else openMenu(items, { x: event.clientX, y: event.clientY });
 }

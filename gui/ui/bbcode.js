@@ -2,7 +2,8 @@
 // files and stickers. Nothing is ever parsed as HTML.
 import { S, bytes, channelById, h, ic, people } from "./core.js";
 import { openPicture, openVideo } from "./picture.js";
-import { EVERYONE, callsIn, isPicture, isSticker, isVideo, parseFileLink, snowOf, splitQuote } from "./format.js";
+import { audioPreview } from "./voice-note.js";
+import { EVERYONE, callsIn, isAudio, isPicture, isSticker, isVideo, parseFileLink, snowOf, splitQuote } from "./format.js";
 import { allNames, myName } from "./talk.js";
 
 const TAG = /\[(\/?)(url|b|i|u|s|color|size|img)(?:=([^\]\n]*))?\]/gi;
@@ -65,6 +66,7 @@ const canShow = (file) => isHere(file) && !file.folder && S.state.settings.showP
 /** { kind, node }: a sticker or a picture is shown right in the message; when it cannot be loaded, its card is. */
 function filePreview(file) {
   if (canPlay(file)) return videoPreview(file);
+  if (isHere(file) && !file.folder && isAudio(file.name) && file.size <= MAX_VIDEO) return { kind: "audio", node: audioPreview(file, playHref(file), fileHref(file.channel, file.path)) };
   if (!canShow(file)) return { kind: "file", node: fileCard(file) };
   const src = pictureHref(file);
   const kind = isSticker(file) ? "sticker" : "picture";
@@ -82,10 +84,12 @@ function filePreview(file) {
 const MAX_VIDEO = 400 * 1024 * 1024;
 const canPlay = (file) => isHere(file) && !file.folder && isVideo(file.name) && file.size <= MAX_VIDEO;
 
+/** An address that a player can jump around in. */
+const playHref = (file) => `${fileHref(file.channel, file.path)}&play=1&size=${file.size}&v=${encodeURIComponent(`${file.size}-${file.date}`)}`;
+
 /** A video: its first picture as soon as it is seen, when it is not large; and it plays over the whole window. */
 function videoPreview(file) {
-  const version = `${file.size}-${file.date}`;
-  const src = `${fileHref(file.channel, file.path)}&play=1&size=${file.size}&v=${encodeURIComponent(version)}`;
+  const src = playHref(file);
   const small = S.state.settings.showPictures && file.size <= MAX_PICTURE;
   const still = small ? h("video", { muted: true, playsinline: true, preload: "metadata", tabindex: "-1", "aria-hidden": "true", disablepictureinpicture: true }) : null;
   const node = h("span", { class: `video${small ? "" : " large"}` }, h("button", { "aria-label": `播放 ${file.name}`, onclick: () => openVideo({ src, href: fileHref(file.channel, file.path), name: file.name }) },

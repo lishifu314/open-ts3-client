@@ -14,6 +14,11 @@ const SAVE_DELAY_MS = 600;
 export const isAvatarHash = (v) => (/^[0-9a-zA-Z]{8,128}$/.test(String(v ?? "")) ? String(v) : "");
 
 const list = (value) => (Array.isArray(value) ? value : []);
+/** What stays of a message beside its words: that it was taken back, and what others think of it. */
+const marks = (m) => {
+  const likes = Object.entries(m.likes && typeof m.likes === "object" ? m.likes : {}).filter(([uid, sign]) => uid.length <= 64 && typeof sign === "string" && sign.length <= 8).slice(0, 60);
+  return { ...(m.gone ? { gone: true } : {}), ...(likes.length ? { likes: Object.fromEntries(likes) } : {}) };
+};
 const newest = (conversation) => conversation.messages.at(-1)?.ts ?? 0;
 
 /** Something that is written to a JSON file a moment after it changed. */
@@ -84,6 +89,7 @@ export class ChatStore extends Kept {
           kind: ["text", "poke", "offline"].includes(m.kind) ? m.kind : "text",
           self: Boolean(m.self),
           text: m.text.slice(0, MAX_TEXT),
+          ...marks(m),
         })),
       });
     }
@@ -165,6 +171,7 @@ export class ChannelLog extends Kept {
           uid: String(m.uid ?? "").slice(0, 64),
           self: Boolean(m.self),
           text: m.text.slice(0, MAX_TEXT),
+          ...marks(m),
           old: true,
         })),
       });

@@ -85,7 +85,7 @@ export const DEFAULT_APP_SETTINGS = Object.freeze({
   soundKeys: {}, // "mine/sound-….opus" -> "Ctrl+1": keys that also work in games
   stickerMotion: "loop", // the drawn stickers: "loop" | "once" | "off"
   steady: true, // phones: plays silence in the background, so that the phone does not stop the app
-  voiceStrip: "all", // phones: where the bar of our voice is, "all" | "channels"
+  look: "ice", // what the panels are made of: "ice" | "plain", which costs less
   updates: true, // look for a new version now and then
   shareQuality: "clear",
   stunServers: DEFAULT_STUN_SERVERS,
@@ -129,9 +129,10 @@ export function normalizeContact(raw) {
     friend: Boolean(raw.friend),
     muted: Boolean(raw.muted),
     quiet: Boolean(raw.quiet), // what this one writes makes no banner and no sound
+    pinned: Boolean(raw.pinned), // on top of the private chats
     volume: Number.isFinite(volume) ? Math.min(200, Math.max(0, Math.round(volume))) : 100,
   };
-  return contact.note || contact.friend || contact.muted || contact.quiet || contact.volume !== 100 ? contact : null;
+  return contact.note || contact.friend || contact.muted || contact.quiet || contact.pinned || contact.volume !== 100 ? contact : null;
 }
 
 /** Our way into the song-request site: the cookie that the password bought, and which bot it is. */
@@ -250,7 +251,7 @@ export function normalizeAppSettings(input = {}) {
     steady: bool(raw.steady, defaults.steady),
     songControls: bool(raw.songControls, defaults.songControls),
     musicPage: raw.musicPage === "site" ? "site" : defaults.musicPage,
-    voiceStrip: raw.voiceStrip === "channels" ? "channels" : defaults.voiceStrip,
+    look: raw.look === "plain" ? "plain" : defaults.look,
     updates: bool(raw.updates, defaults.updates),
     shareQuality: SHARE_QUALITIES.includes(raw.shareQuality) ? raw.shareQuality : defaults.shareQuality,
     stunServers: normalizeStunServers(raw.stunServers),
@@ -394,7 +395,7 @@ export class AppStore {
   updateContact(uid, patch) {
     if (!/^[A-Za-z0-9+/=]{8,64}$/.test(uid)) throw new Error("成员标识不正确");
     const next = { ...(this.data.contacts[uid] ?? {}) };
-    for (const key of ["name", "note", "friend", "muted", "quiet", "volume"]) if (patch[key] !== undefined) next[key] = patch[key];
+    for (const key of ["name", "note", "friend", "muted", "quiet", "pinned", "volume"]) if (patch[key] !== undefined) next[key] = patch[key];
     const contact = normalizeContact(next);
     const { [uid]: _old, ...others } = this.data.contacts;
     this.data.contacts = contact ? { ...others, [uid]: contact } : others;

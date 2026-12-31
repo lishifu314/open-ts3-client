@@ -19,6 +19,7 @@ import android.os.Build;
 import android.os.Handler;
 import android.os.Looper;
 import android.service.notification.StatusBarNotification;
+import android.service.notification.StatusBarNotification;
 import android.util.Log;
 
 import org.json.JSONException;
@@ -26,6 +27,7 @@ import org.json.JSONObject;
 
 import java.util.ArrayDeque;
 import java.util.Deque;
+import java.util.Iterator;
 import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.Map;
@@ -126,6 +128,10 @@ final class Notices {
             heard.put(number, "");
             if (isTest) testAt = System.currentTimeMillis();
         }
+        if ("recalled".equals(n.optString("kind"))) {
+            main.post(() -> takeBack(n));
+            return;
+        }
         if (inFront) {
             became(number, isTest, "front");
             return;
@@ -203,6 +209,37 @@ final class Notices {
         add(talk, line);
         draw(uid, talk, false);
         return uid;
+    }
+
+    /** Whoever wrote it took it back: then it must not go on standing on the lock screen. */
+    private void takeBack(JSONObject n) {
+        String uid = n.optString("uid");
+        Talk talk = shown.get(uid);
+        if (talk == null) return;
+        Deque<Line> kept = new ArrayDeque<>();
+        boolean found = false;
+        for (Iterator<Line> from = talk.lines.descendingIterator(); from.hasNext(); ) { // of two alike the later one
+            Line line = from.next();
+            if (!found && line.who != null && line.text.equals(n.optString("text")) && line.uid.equals(n.optString("face"))) {
+                found = true;
+                Line gone = new Line(line.who, "撤回了一条消息", line.at);
+                gone.uid = line.uid;
+                gone.face = line.face;
+                line = gone;
+            }
+            kept.addFirst(line);
+        }
+        if (!found) return;
+        talk.lines.clear();
+        talk.lines.addAll(kept);
+        boolean there = false; // wiped away already: then it stays away
+        for (StatusBarNotification one : manager.getActiveNotifications()) there |= uid.equals(one.getTag());
+        if (!there) return;
+        try {
+            draw(uid, talk, true);
+        } catch (RuntimeException e) {
+            Log.w(TAG, "taken back, but still shown", e);
+        }
     }
 
     /** Our own answer goes under the message; without it Android keeps turning its wheel. */

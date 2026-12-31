@@ -8,7 +8,6 @@ import { keyName } from "./keys.js";
 import { play } from "./alerts.js";
 import { openMyCode } from "./scan.js";
 import { phoneRows, phoneState, remindPhone } from "./phone.js";
-import { stripSettings } from "./strips.js";
 import { colorPicker } from "./color.js";
 import { checkNetwork } from "./ice.js";
 import { QUALITY, canShare, onShareHelp } from "./share.js";
@@ -238,14 +237,14 @@ function openLook() {
     title: "外观", width: 460, sheet: true, cls: "see-through",
     body: [
       size ? card(size) : null,
-      ...(isPhone() ? stripSettings() : []),
-      group("雪花", card(line({ text: "显示雪花", right: on }), amount, line({ text: "飘雪", sub: android() ? "会多费一点电" : "", right: falling }))),
+      group("面板", segmented([{ value: "ice", text: "冰片" }, { value: "plain", text: "简洁，更省电" }], look.look, (v) => keep({ look: v }), "面板是什么做的")),
+      group("雪花", card(line({ text: "背景的冰晶", right: on }), amount, line({ text: "飘雪", sub: android() ? "会多费一点电" : "", right: falling }))),
       group("雪花表情", segmented([{ value: "loop", text: "一直动" }, { value: "once", text: "动几下" }, { value: "off", text: "不动" }], S.state.settings.stickerMotion, (stickerMotion) => save({ stickerMotion }), "雪花表情"), hint("只有看得见的才动。点一下会再动一次。")),
       group("雪花颜色", colors.snowColor),
       group("背景颜色", colors.backColor, hint("再亮的颜色也会压暗，字才看得清。")),
       group("按钮和气泡颜色", colors.accentColor),
       h("button", { class: "soft-btn", onclick: () => {
-        const plain = { snow: 46, snowColor: "", backColor: "", accentColor: "", snowfall: false, uiScale: 100 };
+        const plain = { snow: 46, snowColor: "", backColor: "", accentColor: "", snowfall: false, uiScale: 100, look: "ice" };
         keep(plain);
         for (const node of Object.values(colors)) node.set("");
         on.checked = true; falling.checked = false; amount.hidden = false; amount.set(46); size?.set(100);

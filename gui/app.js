@@ -3,10 +3,10 @@
 // origin). No framework, no inline scripts (CSP: script-src 'self').
 import { BrowserAudio } from "./browser-audio.js";
 import { MusicHost } from "./music-host.js";
-import { S, api, avatar, changed, clientById, h, hereId, ic, iconButton, isPhone, onRender, online, panelDocked, render, selfId, setVoice } from "./ui/core.js";
+import { S, api, avatar, changed, channelById, clientById, h, hereId, ic, iconButton, isPhone, onRender, online, panelDocked, peopleIn, render, selfId, setVoice } from "./ui/core.js";
 import { closeTop, fail, openMenu, overlayOpen, toast } from "./ui/overlay.js";
 import { closeExtras, countUnread, newPrivate, privateUnread, renderChat, renderPrivateList, wireChat } from "./ui/chat.js";
-import { openChannelEditor, renderChannels } from "./ui/channels.js";
+import { channelItems, openChannelEditor, renderChannels } from "./ui/channels.js";
 import { openFiles } from "./ui/files.js";
 import { renderLogin, syncLoginSwitches, wireLogin } from "./ui/login.js";
 import { openPermissions } from "./ui/perms.js";
@@ -15,15 +15,15 @@ import { openPanel, openPrivate, setPage, showChat } from "./ui/shell.js";
 import { onSignal, forgetShares, renderShareBar, renderStage, resetShares, wireStage } from "./ui/share.js";
 import { onAlert, renderAlerts } from "./ui/alerts.js";
 import { renderPhone } from "./ui/phone.js";
+import { renderRoom, renderScenery } from "./ui/room.js";
 import { openMyCode, openScan, renderLinks } from "./ui/scan.js";
 import { renderShared } from "./ui/share-in.js";
 import { closeSongs, isOwn, openLists, openSongMenu, renderSongs } from "./ui/songs.js";
 import { renderSounds } from "./ui/sounds.js";
-import { stripHere, wireStrip } from "./ui/strips.js";
 import { renderPages, wireSwipes } from "./ui/swipe.js";
 import { applyTheme } from "./ui/theme.js";
 import { renderUpdate } from "./ui/update.js";
-import { renderPanel, renderSpeaking, renderStrip, wireKeys } from "./ui/voice.js";
+import { dockMic, renderDock, renderPanel, renderSpeaking, wireKeys } from "./ui/voice.js";
 
 const $ = (id) => document.getElementById(id);
 
@@ -40,11 +40,13 @@ const music = new MusicHost({ slot: $("musicSlot"), onStatus: () => { if (S.stat
 const TABS = [["channels", "hash", "频道"], ["private", "chat-circle-dots", "私聊"], ["music", "music-notes", "点歌"], ["me", "user-circle", "我"]];
 
 function buildNav() {
-  $("tabs").append(...TABS.map(([page, icon, text]) => h("button", { class: "tab", dataset: { page }, onclick: () => goTo(page) }, h("span", { class: "tab-icon" }, ic(icon, 25), ic(`${icon}:${icon === "hash" ? "bold" : "fill"}`, 25), h("b", { class: "badge", hidden: true })), text)));
+  const own = TABS.map(([page, icon, text]) => h("button", { class: "tab", dataset: { page }, onclick: () => goTo(page) }, h("span", { class: "tab-icon" }, ic(icon, 25), ic(`${icon}:${icon === "hash" ? "bold" : "fill"}`, 25), h("b", { class: "badge", hidden: true })), text));
+  $("tabs").append(...own.slice(0, 2), dockMic(), ...own.slice(2));
   const side = (icon, text, onclick, page = "") => h("button", { class: "tab", dataset: { page, need: page && page !== "channels" && page !== "private" ? "" : "online" }, onclick }, h("span", { class: "tab-icon" }, ic(icon, 25), ic(`${icon}:${icon === "hash" ? "bold" : "fill"}`, 25), h("b", { class: "badge", hidden: true })), text);
   $("railTabs").append(
     side("hash", "频道", () => goTo("channels"), "channels"), side("chat-circle-dots", "私聊", () => goTo("private"), "private"), side("music-notes", "点歌", () => goTo("music"), "music"),
-    side("folder-open", "文件", () => openFiles(hereId())), side("shield-check", "权限", () => openPermissions({ target: "server-group" })), h("span", { class: "grow" }), side("gear-six", "设置", () => goTo("me"), "me"));
+    side("folder-open", "文件", () => openFiles(hereId())), side("shield-check", "权限", () => openPermissions({ target: "server-group" })), h("span", { class: "grow" }), side("user-circle", "我", () => goTo("me"), "me"));
+  $("rail").append(dockMic());
 }
 
 /** A second tap on the open tab goes back to its first screen. */
@@ -61,24 +63,24 @@ function renderHeads() {
   $("serverName").textContent = s.server.name || s.address;
   $("serverStatus").textContent = status;
   $("serverStatus").classList.toggle("warn", s.phase !== "connected");
-  const me = clientById(selfId());
-  if (changed("self", [me, s.voice.inputMuted, s.voice.outputMuted, s.voice.active, s.channels.find((c) => c.id === hereId())?.name])) {
-    const who = me ?? { nickname: s.self?.nickname ?? "" };
-    $("railMe").replaceChildren(avatar(who, 44, { ring: false, dot: me?.isAway ? "away" : "on" }));
-    $("selfBar").replaceChildren(
-      h("button", { class: "self-open", onclick: () => goTo("me") }, avatar(who, 40, { dot: me?.isAway ? "away" : "on" }), h("span", { class: "line-text" }, h("b", {}, who.nickname), h("small", {}, me?.isAway ? "离开" : `在 ${s.channels.find((c) => c.id === hereId())?.name ?? "…"}`))),
-      iconButton(s.voice.active && !s.voice.inputMuted ? "microphone:fill" : "microphone-slash:fill", !s.voice.active ? "打开语音" : s.voice.inputMuted ? "打开麦克风" : "闭麦", () => (s.voice.active ? api("/api/mute", { input: !s.voice.inputMuted }) : api("/api/voice", { enabled: true })).catch(fail), { class: `flat${s.voice.active && !s.voice.inputMuted ? "" : " off"}`, size: 20 }),
-      iconButton(s.voice.outputMuted ? "speaker-slash:fill" : "speaker-high:fill", s.voice.outputMuted ? "恢复收听" : "闭听", () => api("/api/mute", { output: !s.voice.outputMuted }).catch(fail), { class: `flat${s.voice.outputMuted ? " off" : ""}`, size: 20 }));
+  const here = channelById(hereId());
+  $("placeName").textContent = here?.name ?? "正在进入频道";
+  if (changed("roomChat", [S.local.unread, S.local.called])) {
+    const { unread, called } = S.local;
+    $("roomChat").setAttribute("aria-label", unread ? `打开频道聊天，${unread} 条未读` : "打开频道聊天");
+    $("roomChat").replaceChildren(ic("chat-circle-dots", 22), ...(unread ? [h("b", { class: `badge${called ? " call" : ""}` }, called ? "@" : unread > 99 ? "99+" : String(unread))] : []));
   }
 }
 
-function serverMenu(e) {
+/** The channel we are in, and the server. */
+function placeMenu(e) {
   const r = e.currentTarget.getBoundingClientRect();
+  const here = channelById(hereId());
   openMenu([
-    { icon: "folder-simple-plus", text: "创建频道", run: () => openChannelEditor() },
+    ...(here ? channelItems(here) : []), "-",
     { icon: "shield-check", text: "服务器组和权限", run: () => openPermissions({ target: "server-group" }) },
     { icon: "info", text: "诊断和日志", run: openDiagnostics },
-    "-", { icon: "sign-out", text: "断开连接", danger: true, run: disconnect },
+    { icon: "sign-out", text: "断开连接", danger: true, run: disconnect },
   ], { x: r.left, y: r.bottom + 8 });
 }
 
@@ -178,23 +180,27 @@ function renderAll() {
   show("musicView", seen("music"));
   show("mePage", seen("me"));
   show("panel", on);
-  show("strip", on && stripHere());
   show("rail", true);
 
   if (!on && seen("channels")) renderLogin();
   if (on) {
     renderHeads();
-    if (seen("channels")) renderChannels();
+    if (seen("channels")) {
+      renderChannels();
+      const here = channelById(hereId());
+      if (here && !S.local.search.trim()) renderRoom(here, peopleIn(here.id)); // what plays changes more often than the list
+    }
     if (seen("private")) renderPrivateList();
     if (page === "channels" || page === "private") renderChat();
     renderSounds();
     renderShareBar();
     renderStage();
     renderPanel();
-    renderStrip();
     renderSpeaking();
   }
   if (seen("me")) renderMe();
+  renderDock(on);
+  renderScenery();
   renderLive();
   renderNotices();
   renderAlerts();
@@ -241,11 +247,11 @@ function wire() {
   lockZoom();
   if (window.desktop?.titleBar) document.body.dataset.titlebar = "1";
   for (const node of document.querySelectorAll("[data-ic]")) node.prepend(ic(node.dataset.ic, Number(node.dataset.size) || 22));
-  $("serverMenu").addEventListener("click", serverMenu);
+  $("serverMenu").addEventListener("click", placeMenu);
+  $("roomChat").addEventListener("click", () => showChat(true));
   for (const button of document.querySelectorAll(".new-channel")) button.addEventListener("click", (e) => plusMenu(e, { icon: "folder-simple-plus", text: "创建频道", run: () => openChannelEditor() }, { text: "频道二维码", run: () => openMyCode({ id: hereId() }) }));
   $("newPrivate").addEventListener("click", (e) => plusMenu(e, { icon: "chat-circle-dots", text: "发起私聊", run: newPrivate }, { text: "我的二维码", run: () => openMyCode() }));
   for (const button of document.querySelectorAll(".scan-open")) button.addEventListener("click", openScan);
-  $("railMe").addEventListener("click", () => goTo("me"));
   $("scrim").addEventListener("click", () => openPanel(false));
   $("musicRetry").addEventListener("click", () => music.reload());
   $("musicReload").addEventListener("click", () => music.reload());
@@ -265,7 +271,6 @@ function wire() {
   wireKeys();
   wireStage();
   wireSwipes({ moved: () => { if (S.state && S.local.page === "music") placeMusic(); } });
-  wireStrip($("strip"));
   // The lists end above whatever stands at the bottom.
   new ResizeObserver(([e]) => $("app").style.setProperty("--bottom", `${Math.round(e.borderBoxSize[0].blockSize)}px`)).observe(document.querySelector(".bottom"), { box: "border-box" });
   onRender(renderAll);

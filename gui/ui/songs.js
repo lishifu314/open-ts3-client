@@ -3,6 +3,7 @@
 // other choice, see music-host.js.
 import { S, act, changed, forget, h, ic, setVoice } from "./core.js";
 import { iceButton, littleFlake, playButton } from "./crystals.js";
+import { crystal } from "./scenery.js";
 import { ask, fail, hint, line, openMenu, slider, toast, toggle } from "./overlay.js";
 import { openAi } from "./song-ai.js";
 import { openAccount, roleName } from "./song-account.js";
@@ -33,9 +34,9 @@ const local = {
 
 let watching = false;
 let watchTimer = 0;
-/** The site is asked only while this page is in sight. */
+/** The site is asked only while the song is in sight: here, or in the room of the channel. */
 function watch() {
-  const on = isOwn() && S.local.page === "music" && !document.hidden;
+  const on = isOwn() && (S.local.page === "music" || S.local.page === "channels") && !document.hidden;
   if (on === watching) return;
   watching = on;
   clearInterval(watchTimer);
@@ -85,6 +86,14 @@ async function byWord(song) {
   now?.words();
 }
 
+/** What plays, for whoever else shows it: { song, player, lines, place }. */
+export function songHere() {
+  const player = (isOwn() && !["password", "bot"].includes(S.state.songs?.phase) && S.state.songs?.player) || null;
+  const song = player?.song ?? null;
+  if (song) follow(song);
+  return { song, player, lines: song && lyrics.key === song.key ? lyrics.lines : [], place: song ? Math.max(0, placeOf(player) - lateBy(S.state)) : 0 };
+}
+
 /* ---------------- what plays ---------------- */
 
 const MODES = { seq: ["queue", "按顺序放"], loop: ["repeat", "列表循环"], random: ["shuffle", "随机放"], rloop: ["repeat-once", "随机循环"] };
@@ -94,7 +103,7 @@ function buildNow() {
   let player = S.state.songs.player;
   let dragging = false;
 
-  const glow = h("div", { class: "song-glow", "aria-hidden": "true" });
+  const flake = crystal("fern", 0.38);
   const picture = h("button", { class: "song-cover", "aria-label": "只看歌词", onclick: () => turn(!local.words) });
   const pane = lyricsPane({ now: () => placeOf(player) - lateBy(S.state), open: () => turn(true), jump: (time) => order("seek", time).catch(fail) });
   const name = h("h3");
@@ -115,7 +124,7 @@ function buildNow() {
     knob.classList.add("ice");
     openMenu([h("div", { class: "song-loud" }, ic("speaker-high", 20), knob, shown)], { x: r.right - 260, y: r.top - 70 });
   });
-  const node = h("section", { class: "song-now", "aria-label": "正在放" }, glow, picture, h("div", { class: "song-names" }, name, artist), pane.node,
+  const node = h("section", { class: "song-now", "aria-label": "正在放" }, picture, h("div", { class: "song-names" }, name, artist), pane.node,
     h("div", { class: "song-time" }, passed, seek, all),
     h("div", { class: "song-buttons" }, mode, iceButton("上一首", "prev", (e) => press(e.currentTarget, () => order("prev")), 30), play, iceButton("下一首", "next", (e) => press(e.currentTarget, () => order("next")), 30), loud));
 
@@ -140,8 +149,7 @@ function buildNow() {
       player = S.state.songs.player;
       const { song } = player;
       if (changed("songNow", [song, player.connected])) {
-        picture.replaceChildren(cover(song, "big"));
-        glow.style.backgroundImage = song?.cover ? `url("/api/song-cover?key=${song.cover}")` : "";
+        picture.replaceChildren(flake.node, cover(song, "big"));
         name.textContent = song?.name ?? (player.connected ? "没有在放歌" : "机器人不在线");
         artist.textContent = song ? [under(song), song.by && `${song.by} 点的`, song.from].filter(Boolean).join("，") : player.connected ? "搜一首，加进来就放" : "等它连上服务器";
         if (!song) turn(false);
@@ -160,7 +168,7 @@ function buildNow() {
       const place = player.song ? placeOf(player) : 0;
       if (!dragging) { passed.textContent = minutes(place); seek.set(player.duration ? (place / player.duration) * 1000 : 0); }
       all.textContent = player.duration ? minutes(player.duration) : "";
-      play.turn(running);
+      flake.show(player.song && player.duration ? place / player.duration : 0);
       pane.run(running);
     },
   };

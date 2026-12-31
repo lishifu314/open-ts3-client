@@ -1,10 +1,11 @@
 // Channel chat and private chat: the messages, what is unread, and the list of
 // private conversations.
-import { S, act, avatar, changed, channelById, channelLook, clientByUid, clock, copyText, dayKey, dayLabel, h, hereId, ic, iconButton, isPhone, isSpeaking, nameOf, noteOf, notesKey, online, people, peopleIn, selfId, shortWhen, tile, tint, versionOf } from "./core.js";
-import { onHold, openDialog, openMenu, openRowMenu, toast } from "./overlay.js";
+import { S, act, avatar, changed, forget, channelById, channelLook, clientByUid, clock, copyText, dayKey, dayLabel, h, hereId, ic, iconButton, isPhone, isSpeaking, nameOf, noteOf, notesKey, online, people, peopleIn, selfId, shortWhen, tile, tint, versionOf } from "./core.js";
+import { ask, closeMenu, fail, onHold, openDialog, openMenu, openRowMenu, toast } from "./overlay.js";
 import { fileHref, messageBody, replay, thumbOf } from "./bbcode.js";
 import { openChannelEditor } from "./channels.js";
-import { callOut, closeInput, renderComposer, sendFiles, startReply, wireComposer } from "./composer.js";
+import { callOut, closeInput, renderComposer, sendFiles, startReply, wireComposer, writeAgain } from "./composer.js";
+import { forwardMessage, heart, likesRow, reactRow, recall, takenBack } from "./notes.js";
 import { openFiles } from "./files.js";
 import { closeFind, findQuery, foundID, markIn, matches, openFind, renderFind, wireFind } from "./find.js";
 import { findQuoted, isForMe, previewText, splitQuote } from "./format.js";
@@ -29,10 +30,11 @@ function renderBar() {
     const peer = clientByUid(S.local.peer);
     const name = peerName();
     const where = peer ? (channelById(peer.channelID)?.name ?? "") : "";
-    const status = !peer ? "不在线" : peer.isAway ? `离开${peer.awayMessage ? `，${peer.awayMessage}` : ""}` : where ? `在 ${where}` : "在线";
+    const typing = S.state.typing?.includes(S.local.peer);
+    const status = typing ? "正在输入…" : !peer ? "不在线" : peer.isAway ? `离开${peer.awayMessage ? `，${peer.awayMessage}` : ""}` : where ? `在 ${where}` : "在线";
     const who = { ...(peer ?? { uid: S.local.peer, avatar: conversation()?.avatar }), nickname: name };
     lay([back, h("span", { class: "desk-only" }, avatar(who, 42))],
-      h("div", { class: "bar-title" }, h("h1", {}, name), h("p", { class: peer ? "" : "quiet" }, status)),
+      h("div", { class: "bar-title" }, h("h1", {}, name), h("p", { class: typing ? "typing" : peer ? "" : "quiet" }, status)),
       [isPhone() ? null : find, iconButton("dots-three-vertical", "更多", (e) => (peer ? memberMenu(peer, e.currentTarget, null, { find: openFind }) : openContact({ uid: S.local.peer, avatar: conversation()?.avatar, nickname: conversation()?.name ?? S.local.peerName }, { find: openFind })))]);
     return;
   }
@@ -64,7 +66,10 @@ function pokeRow(m, name) {
   return h("div", { class: "service poke" }, ic("hand-pointing:fill", 18), `${m.self ? `你戳了${name}一下` : `${name}戳了你一下`}${m.text ? `：${m.text}` : ""}`);
 }
 
-const SHAPES = { file: " with-file", picture: " with-picture", video: " with-picture", sticker: " with-sticker" };
+const SHAPES = { file: " with-file", picture: " with-picture", video: " with-picture", sticker: " with-sticker", audio: " with-audio" };
+
+/** What is left of a message that was taken back. */
+const goneRow = (m, name) => h("div", { class: "service gone-note" }, `${m.self ? "你" : name}撤回了一条消息`, m.self && takenBack(m) ? h("button", { onclick: () => writeAgain(takenBack(m)) }, "重新编辑") : null);
 
 /** What a message holds. What depends on its neighbours is added by dress(). */
 function messageRow(m, query) {
@@ -76,6 +81,7 @@ function messageRow(m, query) {
       h("span", { class: "from" }),
       quote ? quoteBlock(quote, m) : null,
       content.node,
+      likesRow(m),
       h("time", { datetime: new Date(m.ts).toISOString(), title: new Date(m.ts).toLocaleString("zh-CN") }, m.kind === "offline" ? ic("envelope-simple:fill", 13) : null, clock(m.ts), m.self ? ic("check:bold", 13) : null)),
     h("button", { class: "msg-reply desk-only", title: "回复", "aria-label": "回复", onclick: () => startReply(m) }, ic("arrow-bend-up-left", 17)));
   if (query && matches(m, query)) for (const part of row.querySelectorAll(".text, .file-card b")) markIn(part, query);
@@ -99,7 +105,7 @@ function dress(row, { first, last, name, who }) {
 /* ---------------- the list ---------------- */
 
 // Messages of one person within five minutes form a group.
-const talks = (m) => m.kind !== "server" && m.kind !== "poke";
+const talks = (m) => m.kind !== "server" && m.kind !== "poke" && !m.gone;
 const joins = (a, b) => Boolean(a && b) && talks(a) && talks(b) && Boolean(a.self) === Boolean(b.self) && a.from === b.from && Math.abs(b.ts - a.ts) < 3e5 && dayKey(a.ts) === dayKey(b.ts);
 
 let rows = new Map(); // what a row shows -> its node, kept from one time to the next
@@ -122,9 +128,11 @@ function buildList(list) {
   list.forEach((m, i) => {
     const before = list[i - 1];
     if (!before || dayKey(before.ts) !== dayKey(m.ts)) put(`day ${dayKey(m.ts)} ${dayLabel(m.ts)}`, () => service(dayLabel(m.ts)));
+    if (m.id === newFrom && i > 0) put(`new ${m.id}`, () => h("div", { class: "service new-line" }, "以下是新消息"));
+    if (m.gone) return void put(`${m.id} gone ${Boolean(takenBack(m))}`, () => goneRow(m, other?.nickname || noteOf(m.uid) || m.from));
     if (m.kind === "poke") return void put(`${m.id} ${other.nickname}`, () => pokeRow(m, other.nickname));
     if (m.kind === "server") return void put(String(m.id), () => (m.from ? h("div", { class: "service wide" }, `${m.from}：`, messageBody(m.text).node) : service(m.text)));
-    const row = put(`${m.id} ${pictures} ${query && matches(m, query) ? query : ""}`, () => messageRow(m, query));
+    const row = put(`${m.id} ${pictures} ${m.likes ? JSON.stringify(m.likes) : ""} ${query && matches(m, query) ? query : ""}`, () => messageRow(m, query));
     const first = !joins(before, m);
     const who = whoOf(m);
     dress(row, { first, last: !joins(m, list[i + 1]), who, name: !inPrivate && first && !m.self ? noteOf(m.uid) || m.from : "" });
@@ -152,6 +160,9 @@ const nearBottom = (pane) => pane.scrollHeight - pane.scrollTop - pane.clientHei
 let shown = ""; // which conversation the pane holds
 let sticking = true; // at the bottom: stay there when something grows
 let seenID = 0; // the newest message that was on screen
+let newFrom = 0; // the first one that came while nobody looked: a line stands above it
+let goToNew = false; // just opened: with many new ones that line comes first, not the end
+let lookedAt = ""; // the conversation on screen, "" for none
 
 function toBottom(smooth = false) {
   sticking = true;
@@ -170,7 +181,21 @@ function renderPane() {
   fill(pane, list.length ? buildList(list) : [service(privateMode() ? "还没有消息" : "这里还没有人说话")]);
   sticking = stick;
   if (stick) pane.scrollTop = pane.scrollHeight;
+  if (goToNew) {
+    goToNew = false;
+    const line = pane.querySelector(".new-line");
+    if (line && line.offsetTop < pane.scrollTop) { pane.scrollTop = line.offsetTop - 60; sticking = false; }
+  }
   renderJump();
+}
+
+/** The first message that nobody has seen here yet; asked before they count as read. */
+function firstNew() {
+  if (privateMode()) {
+    const count = conversation()?.unread ?? 0;
+    return count ? messages().filter((m) => !m.self).at(-count)?.id ?? 0 : 0;
+  }
+  return messages().find((m) => m.id > S.local.lastSeenChatId && !m.self && !m.old && !m.gone && m.kind !== "server")?.id ?? 0;
 }
 
 /** The way back down, with how many came meanwhile. */
@@ -214,13 +239,17 @@ function messageMenu(m, row, e, touch) {
   const link = e.target.closest?.("a[href^=http]")?.href;
   const copy = (value) => async () => { if (await copyText(value)) toast("复制好了", { icon: "check:bold" }); };
   const items = [
+    m.kind === "offline" ? null : reactRow(m, closeMenu),
     { icon: "arrow-bend-up-left", text: "回复", run: () => startReply(m) },
     !m.self && !privateMode() ? { icon: "at", text: `@${m.from}`, run: () => callOut(m.from) } : null,
     text ? { icon: "copy", text: marked ? "复制选中的" : "复制", run: copy(marked || text) } : null,
     text && touch ? { icon: "cursor-text", text: "选文字", run: () => pickText(text) } : null,
+    { icon: "arrow-bend-up-right", text: "转发", run: () => forwardMessage(m) },
     link ? { icon: "link", text: "复制链接", run: copy(link) } : null,
     file && kind !== "file" ? { icon: "heart", text: "添加到表情", run: () => keepPicture(file) } : null,
     file && !file.folder ? { icon: "download-simple", text: "保存", run: () => save(file) } : null,
+    m.self && m.kind !== "offline" && Date.now() - m.ts < 86_400_000 ? "-" : null,
+    m.self && m.kind !== "offline" && Date.now() - m.ts < 86_400_000 ? { icon: "arrow-counter-clockwise", text: "撤回", danger: true, run: () => recall(m) } : null,
   ];
   if (touch) openRowMenu(row, items, { end: m.self });
   else openMenu(items, { x: e.clientX, y: e.clientY });
@@ -276,8 +305,13 @@ function wireSwipe(pane) {
 
 export function countUnread() {
   const list = S.state.chat ?? [];
+  const now = chatVisible() ? talkKey() : "";
+  if (now !== lookedAt) {
+    lookedAt = now;
+    if (now) { newFrom = firstNew(); goToNew = newFrom > 0; forget("chatPane"); }
+  }
   if (chatVisible() && !privateMode()) S.local.lastSeenChatId = list.at(-1)?.id ?? S.local.lastSeenChatId;
-  const unread = list.filter((m) => m.id > S.local.lastSeenChatId && !m.self && !m.old && m.kind !== "server");
+  const unread = list.filter((m) => m.id > S.local.lastSeenChatId && !m.self && !m.old && !m.gone && m.kind !== "server");
   S.local.unread = unread.length;
   S.local.called = unread.some((m) => isForMe(m.text, myName(), allNames()));
   if (chatVisible() && privateMode() && conversation()?.unread) act("chat-read", { uid: S.local.peer }).catch(() => {});
@@ -293,7 +327,7 @@ export function renderChat() {
   for (const id of ["chatBar", "chatWrap", "composer"]) $(id).hidden = empty;
   if (empty) { $("findBar").hidden = true; return; }
   const members = privateMode() ? [clientByUid(S.local.peer)] : peopleIn(hereId());
-  if (changed("chatBar", [S.local.page, S.local.peer, hereId(), members, S.state.channels, S.state.speaking, isPhone(), S.state.streams.supported, Boolean(S.state.streams.mine)])) renderBar();
+  if (changed("chatBar", [S.local.page, S.local.peer, hereId(), members, S.state.channels, S.state.speaking, isPhone(), S.state.streams.supported, Boolean(S.state.streams.mine), S.state.typing])) renderBar();
   renderFind();
   if (changed("chatPane", [talkKey(), versionOf(privateMode() ? conversation() : S.state.chat), S.state.clients.map((c) => [c.id, c.nickname, c.avatar]), S.state.settings.showPictures, S.state.settings.stickerMotion, findQuery(), foundID(), dayKey(Date.now()), notesKey()])) renderPane();
   renderComposer();
@@ -308,7 +342,7 @@ const MAX_HITS = 40;
 
 /** Messages that hold what is searched for, the newest first. */
 function messageHits(query) {
-  return (S.state.conversations ?? []).flatMap((c) => c.messages.filter((m) => m.kind !== "poke" && matches(m, query)).map((m) => ({ c, m })))
+  return (S.state.conversations ?? []).flatMap((c) => c.messages.filter((m) => m.kind !== "poke" && !m.gone && matches(m, query)).map((m) => ({ c, m })))
     .sort((a, b) => b.m.ts - a.m.ts).slice(0, MAX_HITS);
 }
 
@@ -326,7 +360,7 @@ export function renderPrivateList() {
   const list = S.state.conversations ?? [];
   const others = people().filter((c) => c.id !== selfId());
   const query = S.local.search.trim().toLowerCase();
-  if (!changed("privateList", [list.map((c) => [c.uid, c.name, c.unread, c.avatar, query ? c.messages.length : 0, c.messages.at(-1)]), others, S.state.speaking, S.state.contacts, query, S.local.peer, isPhone(), dayKey(Date.now())])) return;
+  if (!changed("privateList", [list.map((c) => [c.uid, c.name, c.unread, c.avatar, query ? c.messages.length : 0, c.messages.at(-1)]), others, S.state.speaking, S.state.contacts, query, S.local.peer, isPhone(), S.state.typing, dayKey(Date.now())])) return;
   const pane = $("privateList");
   const top = pane.scrollTop;
   const fits = (name) => !query || name.toLowerCase().includes(query);
@@ -342,13 +376,18 @@ export function renderPrivateList() {
       h("span", { class: "line-text" }, h("b", {}, called(c)), small),
       h("span", { class: "conv-side" }, side));
   };
-  const talksWith = list.filter((c) => fits(`${c.name} ${called(c)}`)).map((c) => {
+  const known_ = (c) => S.state.contacts[c.uid] ?? {};
+  const ordered = [...list].sort((a, b) => Number(Boolean(known_(b).pinned)) - Number(Boolean(known_(a).pinned)));
+  const talksWith = ordered.filter((c) => fits(`${c.name} ${called(c)}`)).map((c) => {
     const last = c.messages.at(-1);
     const mark = last?.kind === "poke" ? ic("hand-pointing:fill", 16) : last?.kind === "offline" ? ic("envelope-simple:fill", 16) : null;
-    const text = !last ? "" : last.kind === "poke" ? `${last.self ? "你戳了对方" : "戳了你一下"}${last.text ? `：${last.text}` : ""}` : `${last.self ? "你：" : ""}${previewText(last.text)}`;
-    return conv(c, h("small", { class: c.unread ? "new" : "" }, mark, h("span", {}, text)),
-      [h("time", { class: c.unread ? "new" : "" }, last ? shortWhen(last.ts) : ""), c.unread ? h("b", { class: "badge" }, String(c.unread)) : null],
-      () => openPrivate(c.uid, nick(c)), { "aria-current": c.uid === S.local.peer && !isPhone() ? "true" : null });
+    const text = !last ? "" : last.gone ? `${last.self ? "你" : "对方"}撤回了一条消息` : last.kind === "poke" ? `${last.self ? "你戳了对方" : "戳了你一下"}${last.text ? `：${last.text}` : ""}` : `${last.self ? "你：" : ""}${previewText(last.text)}`;
+    const typing = S.state.typing?.includes(c.uid);
+    const node = conv(c, h("small", { class: typing ? "typing" : c.unread ? "new" : "" }, typing ? null : mark, h("span", {}, typing ? "正在输入…" : text)),
+      [h("time", { class: c.unread ? "new" : "" }, last ? shortWhen(last.ts) : ""), c.unread ? h("b", { class: "badge" }, String(c.unread)) : known_(c).quiet ? ic("bell-slash", 16) : null],
+      () => openPrivate(c.uid, nick(c)), { "aria-current": c.uid === S.local.peer && !isPhone() ? "true" : null, dataset: { ...(known_(c).pinned ? { pinned: "" } : {}), ...(known_(c).quiet ? { quiet: "" } : {}) } });
+    onHold(node, () => openRowMenu(node, convItems(c, nick(c))));
+    return node;
   });
   const said = query ? messageHits(query).map(({ c, m }) => conv(c, h("small", {}, around(m, query)), h("time", {}, shortWhen(m.ts)), () => {
     openPrivate(c.uid, nick(c));
@@ -369,6 +408,20 @@ export function renderPrivateList() {
     talksWith.length || said.length || friends.length ? null : h("p", { class: "empty" }, query ? "没有找到" : others.length ? "还没有私聊。点上面的人就能开始" : "还没有私聊，等有人上线再说"),
   ].filter(Boolean));
   pane.scrollTop = top;
+}
+
+/** A long press on a conversation. */
+function convItems(c, name) {
+  const known = S.state.contacts[c.uid] ?? {};
+  const set = (patch) => act("contact", { uid: c.uid, name, ...patch }).catch(fail);
+  return [
+    { icon: known.pinned ? "push-pin-slash" : "push-pin", text: known.pinned ? "不置顶了" : "置顶", run: () => set({ pinned: !known.pinned }) },
+    { icon: known.quiet ? "bell" : "bell-slash", text: known.quiet ? "恢复提醒" : "消息免打扰", run: () => set({ quiet: !known.quiet }) },
+    c.unread ? { icon: "check", text: "标成已读", run: () => act("chat-read", { uid: c.uid }).catch(fail) } : null,
+    { icon: "user", text: "他的资料", run: () => openContact({ uid: c.uid, avatar: c.avatar, nickname: name }) },
+    "-",
+    { icon: "trash", text: "删掉聊天记录", danger: true, run: async () => { if (await ask({ title: `删掉和 ${name} 的聊天？`, text: "只删这台设备上的，对方那边还在。", ok: "删掉", danger: true })) act("chat-clear", { uid: c.uid }).catch(fail); } },
+  ];
 }
 
 export function newPrivate() {
@@ -403,13 +456,21 @@ export function wireChat() {
     if (sticker?.dataset.snow) replay(sticker);
     else if (sticker?.closest(".with-sticker")) messageMenu(messageOf(sticker.closest(".msg")), sticker.closest(".msg"), e, isPhone());
   });
+  // Two quick taps on a message: the heart, or away with it again.
+  let tapped = { at: 0, id: 0 };
+  pane.addEventListener("click", (e) => {
+    if (!isPhone() || e.target.closest("a, button, .sticker, .picture, .video")) return;
+    const m = messageOf(e.target.closest(".bubble")?.closest(".msg"));
+    if (!m) return;
+    if (tapped.id === m.id && Date.now() - tapped.at < 320) { tapped = { at: 0, id: 0 }; heart(m); } else tapped = { at: Date.now(), id: m.id };
+  });
   onHold(pane, (e, touch) => {
     const face = e.target.closest(".msg-avatar");
     if (face && touch && !privateMode()) { navigator.vibrate?.(12); return void callOut(face.dataset.name); }
     if (face) return void openMember(face, e);
     const row = e.target.closest(".bubble")?.closest(".msg");
     const m = messageOf(row);
-    if (m) messageMenu(m, row, e, touch);
+    if (m && !m.gone) messageMenu(m, row, e, touch);
   }, { text: true });
   wireSwipe(pane);
   pane.addEventListener("scroll", () => {

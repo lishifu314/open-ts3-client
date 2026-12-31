@@ -1,10 +1,23 @@
 // The page before a connection: saved servers and the connect form.
 import { S, api, avatar, changed, h, iconButton, render, setVoice } from "./core.js";
 import { ask, attempt, fail, openMenu } from "./overlay.js";
+import { crystal } from "./scenery.js";
 
 const $ = (id) => document.getElementById(id);
 let busy = false;
 let note = "";
+let flake = null; // behind the sign: it grows while the connection is made
+let growing = null;
+
+/** Nobody can say how far a connection is: quickly at first, then ever slower, and all of it once we are in. */
+function grow(on) {
+  if (Boolean(growing) === on) return;
+  clearInterval(growing);
+  growing = null;
+  const from = performance.now();
+  if (on) growing = setInterval(() => flake.show(1 - Math.exp((from - performance.now()) / 2600)), 90);
+  else flake.show(0);
+}
 
 function fill(p) {
   const f = $("connectForm");
@@ -35,6 +48,8 @@ export function renderLogin() {
   const resuming = S.state.resuming && S.state.phase === "disconnected"; // it tries again by itself
   const connecting = S.state.phase === "connecting" || busy || resuming;
   const form = S.local.formOpen || !profiles.length;
+  if (!flake) { flake = crystal("fern", 0.26); $("loginFlake").replaceWith(flake.node); }
+  grow(connecting);
   $("connectForm").hidden = !form;
   $("savedBox").hidden = form;
   $("formBack").hidden = !profiles.length;

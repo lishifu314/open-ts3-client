@@ -1,6 +1,6 @@
-// The voice panel, the strip above the tabs, and the talk keys.
+// The voice panel, the microphone among the tabs, and the talk keys.
 import { S, act, api, avatar, changed, channelById, h, hereId, ic, iconButton, isPhone, isSpeaking, nameOf, notesKey, online, panelDocked, peopleIn, selfId, setVoice } from "./core.js";
-import { attempt, fail, onHold, segmented, slider, toast } from "./overlay.js";
+import { attempt, fail, onHold, openMenu, segmented, slider, toast } from "./overlay.js";
 import { keyName } from "./keys.js";
 import { memberMenu } from "./people.js";
 import { canShare, openShare, sharingNow, stopSharing, streamOf } from "./share.js";
@@ -54,15 +54,20 @@ function build() {
     attempt(() => act("request-talk", { active: !me?.isRequestingTalk }))();
   } });
   const board = boardButton();
+  const sleep = h("button", { class: "pill sleep-open", onclick: (e) => {
+    const r = e.currentTarget.getBoundingClientRect();
+    const set = (minutes) => act("sleep", { minutes }).then(() => { if (minutes) toast(`${minutes} 分钟后自动断开，晚安`, { icon: "moon:fill" }); }).catch(fail);
+    openMenu([...[15, 30, 60, 90].map((m) => ({ icon: "timer", text: m < 60 ? `${m} 分钟后` : m % 60 ? "一个半小时后" : `${m / 60} 小时后`, run: () => set(m) })), S.state.sleepAt ? "-" : null, S.state.sleepAt ? { icon: "x", text: "不定时了", run: () => set(0) } : null], { x: r.left, y: r.top - 230 });
+  } });
   const share = iconButton("screencast", "共享屏幕", () => (sharingNow() ? stopSharing() : openShare()), { class: "phone-only" });
   const noShare = h("span", { class: "phone-only gap44" }); // keeps the title in the middle
   $("panel").replaceChildren(
     h("header", { class: "panel-head" }, iconButton("caret-down:bold", "收起", () => openPanel(false), { class: "phone-only" }), h("div", { class: "bar-title" }, title, stats),
       share, noShare, iconButton("x:bold", "收起", () => openPanel(false), { class: "sheet-only" })),
     list,
-    h("div", { class: "mic-area" }, h("div", { class: "mic-row" }, speaker, h("div", { class: "mic-wrap" }, mic), leave), micNote, h("div", { class: "mic-more" }, ask, board)),
+    h("div", { class: "mic-area" }, h("div", { class: "mic-row" }, speaker, h("div", { class: "mic-wrap" }, mic), leave), micNote, h("div", { class: "mic-more" }, ask, board, sleep)),
     h("div", { class: "tunes glass" }, mode, triggerRow, volumeRow));
-  parts = { mode, db, trigger, triggerRow, percent, volume, mic, micNote, speaker, leave, list, title, stats, ask, board, share, noShare };
+  parts = { mode, db, trigger, triggerRow, percent, volume, mic, micNote, speaker, leave, list, title, stats, ask, board, sleep, share, noShare };
 }
 
 /** In push-to-talk the big button is held; otherwise it mutes and unmutes. */
@@ -157,31 +162,37 @@ export function renderPanel() {
     p.share.setAttribute("aria-label", label);
   }
   p.board.refresh();
+  const left = S.state.sleepAt ? Math.max(1, Math.ceil((S.state.sleepAt - Date.now()) / 60_000)) : 0;
+  if (changed("sleep", left)) p.sleep.replaceChildren(ic("moon:fill", 18), left ? `还有 ${left} 分钟` : "睡眠定时");
   p.ask.hidden = !me || me.isTalker || needed <= me.talkPower;
   p.ask.textContent = me?.isRequestingTalk ? "已申请发言，点一下取消" : "这里要批准才能说话，点一下申请";
 }
 
-/* ---------------- strip ---------------- */
+/* ---------------- the microphone among the tabs ---------------- */
 
-export function renderStrip() {
-  const strip = $("strip");
-  if (!strip.children.length) {
-    strip.append(
-      h("button", { class: "strip-open", onclick: () => openPanel(true) }, h("span", { class: "lvl", "aria-hidden": "true" }, h("i"), h("i"), h("i"), h("i"), h("i")), h("span", { class: "line-text" }, h("b", {}), h("small", {}))),
-      h("button", { class: "round flat strip-mic", onclick: toggleMic }), h("button", { class: "round flat strip-sound", onclick: toggleSound }), h("button", { class: "round hang strip-leave", onclick: leaveVoice }));
-  }
+const docks = [];
+/** One tap: talk or not. A long press: the panel with everything else, unless it is held to talk. */
+export function dockMic() {
+  const button = h("button", { class: "mic-dock ice-disc", hidden: true });
+  wireMic(button);
+  onHold(button, () => { if (S.state.settings.transmitMode !== "ptt" || !S.state.voice.active || S.state.voice.inputMuted) openPanel(true); });
+  docks.push(button);
+  return button;
+}
+
+export function renderDock(on) {
   const v = S.state.voice;
-  const talking = peopleIn(hereId()).filter((c) => isSpeaking(c.id));
-  const whispering = S.state.whispersIn.map((id) => nameOf(S.state.clients.find((c) => c.id === id))).filter(Boolean);
-  strip.dataset.state = !v.active ? "off" : v.inputMuted ? "muted" : "live";
-  strip.classList.toggle("talking", talking.length > 0);
-  strip.querySelector("b").textContent = channelById(hereId())?.name ?? "语音";
-  strip.querySelector("small").textContent = !v.active ? "语音没开" : whispering.length ? `${whispering[0]} 在对你密语` : talking.length ? `${talking.slice(0, 2).map(nameOf).join("、")} 正在说话` : v.inputMuted ? "你已闭麦" : "没有人说话";
-  if (!changed("strip", [v.active, v.inputMuted, v.outputMuted])) return;
-  const set = (cls, icon, label) => { const b = strip.querySelector(cls); b.replaceChildren(ic(icon, 21)); b.setAttribute("aria-label", label); b.title = label; };
-  set(".strip-mic", v.active && !v.inputMuted ? "microphone:fill" : "microphone-slash:fill", !v.active ? "打开语音" : v.inputMuted ? "打开麦克风" : "闭麦");
-  set(".strip-sound", v.outputMuted ? "speaker-slash:fill" : "speaker-high:fill", v.outputMuted ? "恢复收听" : "静音扬声器");
-  set(".strip-leave", v.active ? "phone-disconnect:fill" : "headphones:fill", v.active ? "关闭语音" : "打开语音");
+  const state = !v.active ? "off" : v.inputMuted ? "muted" : "live";
+  const label = !v.active ? "打开语音" : v.inputMuted ? "打开麦克风" : S.state.settings.transmitMode === "ptt" ? "按住说话" : "闭麦";
+  const talking = state === "live" && isSpeaking(selfId());
+  for (const button of docks) {
+    button.hidden = !on;
+    button.dataset.state = state;
+    button.classList.toggle("talking", talking);
+    button.title = label;
+    button.setAttribute("aria-label", label);
+  }
+  if (changed("dock", state)) for (const button of docks) button.replaceChildren(ic(state === "live" ? "microphone:fill" : "microphone-slash:fill", 27));
 }
 
 /* ---------------- who is talking, everywhere on the page ---------------- */

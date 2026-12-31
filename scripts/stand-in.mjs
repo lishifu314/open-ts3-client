@@ -176,6 +176,16 @@ export class StandIn {
     for (const client of [to, this.clients.get(me.id)]) client.emit("textMessage", { targetMode: 1, invokerID: me.id, invokerUID: me.uid, invokerName: me.nickname, targetID: Number(p.target), message: p.msg });
   }
 
+  plugincmd(p, me) {
+    const mode = Number(p.targetmode); // 0: the channel, 1: the server, 2: one client
+    for (const person of this.people.values()) {
+      if (mode === 2 ? Number(person.id) !== Number(p.target) : mode === 0 && person.channelID !== me.channelID) continue;
+      this.clients.get(person.id)?.emit("pluginCommand", { name: p.name, data: p.data, invokerID: me.id, invokerUID: me.uid, invokerName: me.nickname });
+    }
+  }
+
+  clientchatcomposing(p, me) { this.clients.get(Number(p.clid))?.emit("clientChatComposing", { clientID: me.id, uid: me.uid }); }
+
   clientpoke(p, me) { this.clients.get(Number(p.clid)).emit("poked", { invokerID: me.id, invokerUID: me.uid, invokerName: me.nickname, message: p.msg }); }
 
   clientupdate(p, me) {

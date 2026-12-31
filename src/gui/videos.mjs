@@ -10,7 +10,8 @@ const MAX_KEPT_BYTES = 500 * 1024 * 1024;
 const PART = 256 * 1024;
 const PATIENCE_MS = 20_000; // a player closes one connection and opens the next; after that nobody watches any more
 
-const TYPES = { ".mp4": "video/mp4", ".m4v": "video/mp4", ".mov": "video/mp4", ".3gp": "video/mp4", ".webm": "video/webm" };
+const TYPES = { ".mp4": "video/mp4", ".m4v": "video/mp4", ".mov": "video/mp4", ".3gp": "video/mp4", ".webm": "video/webm",
+  ".ogg": "audio/ogg", ".oga": "audio/ogg", ".opus": "audio/ogg", ".mp3": "audio/mpeg", ".m4a": "audio/mp4", ".aac": "audio/aac", ".wav": "audio/wav", ".flac": "audio/flac" };
 export const videoType = (file) => TYPES[path.posix.extname(file).toLowerCase()] ?? null;
 
 /** "bytes=5-", "bytes=5-9" or "bytes=-5" -> { start, end }; null for all of it, false when it cannot be had. */

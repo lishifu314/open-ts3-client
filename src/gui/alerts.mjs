@@ -50,6 +50,9 @@ export class Alerts {
     this.#tell({ kind: "private", uid, who: name, ...this.#face(uid, nick), title: name || "私聊", text: previewText(text), sticker: stickerOf(text), sound: "message" });
   }
 
+  /** A message that is gone again: a notification may still show it. `uid`: the private chat, or "" for the channel. */
+  recalled(uid, by, text) { this.#tell({ kind: "recalled", uid: uid || CHANNEL, face: by, text: previewText(text), quiet: true }); }
+
   poke(uid, nick, text) {
     const name = this.#called(uid, nick);
     this.#tell({ kind: "poke", uid, who: name, ...this.#face(uid, nick), title: `${name} 戳了你一下`, text: text ? previewText(text) : "", sound: "poke" });

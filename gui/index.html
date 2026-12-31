@@ -7,9 +7,10 @@
   <title>TSnow</title>
   <link rel="icon" href="media/icon.webp" type="image/webp" />
   <link rel="stylesheet" href="styles.css" />
+  <link rel="stylesheet" href="ice.css" />
 </head>
 <body>
-  <!-- 壁纸：雪花图案当遮罩，颜色来自后面的渐变 -->
+  <!-- 背景：封面的颜色、大冰晶、飘雪，见 ui/scenery.js 和 ui/theme.js -->
   <div class="wall" aria-hidden="true"><i></i></div>
   <div class="titlebar" aria-hidden="true">TSnow</div>
 
@@ -17,9 +18,7 @@
     <!-- 电脑：左侧导航 -->
     <nav id="rail" class="rail panel-glass" aria-label="页面">
       <img class="server-mark" src="media/icon.webp" alt="" draggable="false" />
-      <hr />
       <div id="railTabs" class="rail-tabs"></div>
-      <button id="railMe" class="rail-me" aria-label="我的资料"></button>
     </nav>
 
     <!-- 手机：手指左右滑动，见 ui/swipe.js。电脑上这三层只是分组，不占位置 -->
@@ -28,19 +27,21 @@
         <div id="pager" class="pager">
           <!-- 登录 -->
           <section id="login" class="login" hidden>
-            <div class="login-box glass">
-              <img class="login-mark" src="media/icon.webp" alt="" draggable="false" />
+            <div class="login-box">
+              <div class="login-hero"><span id="loginFlake"></span><img class="login-mark" src="media/icon.webp" alt="" draggable="false" /></div>
               <h1>TSnow</h1>
               <p id="loginStatus" class="quiet"></p>
               <p id="connectError" class="dlg-error" role="alert" hidden></p>
               <button type="button" id="connectStop" class="soft-btn" hidden>先不连了</button>
               <div id="savedBox">
                 <div id="profileList" class="card"></div>
-                <label class="card auto-line"><span class="line bare"><span class="line-text"><b>打开就进上次的频道</b></span><input type="checkbox" class="switch" id="autoConnect" /></span></label>
-                <button type="button" id="newServer" class="soft-btn" data-ic="plus:bold" data-size="16">连接其他服务器</button>
-                <button type="button" class="soft-btn scan-open" data-ic="scan" data-size="18">扫一扫进服务器</button>
+                <div class="login-ways">
+                  <button type="button" id="newServer" class="pill" data-ic="plus:bold" data-size="17">连别的服务器</button>
+                  <button type="button" class="pill scan-open" data-ic="scan" data-size="19">扫一扫</button>
+                </div>
+                <label class="auto-line"><span>打开就进上次的频道</span><input type="checkbox" class="switch" id="autoConnect" /></label>
               </div>
-              <form id="connectForm" autocomplete="off" hidden>
+              <form id="connectForm" class="card" autocomplete="off" hidden>
                 <label class="field"><span>服务器地址</span><input name="address" type="text" class="text-input" placeholder="ts.example.com" autocapitalize="off" spellcheck="false" required /></label>
                 <label class="field"><span>昵称</span><input name="nickname" type="text" class="text-input" maxlength="30" required /></label>
                 <label class="field"><span>服务器密码</span><input name="serverPassword" type="password" class="text-input" placeholder="没有就留空" /></label>
@@ -65,13 +66,13 @@
           <!-- 频道列表 -->
           <section id="listChannels" class="list-col panel-glass" aria-label="频道" hidden>
             <header class="list-head">
-              <button id="serverMenu" class="server-pill"><span class="phone-only mark" data-ic="snowflake:fill" data-size="22"></span><span class="line-text"><b id="serverName"></b><small id="serverStatus"></small></span><span data-ic="caret-down:bold" data-size="14"></span></button>
+              <button id="serverMenu" class="place"><b id="placeName"></b><small><span id="serverName"></span><i data-ic="caret-down:bold" data-size="11"></i><em id="serverStatus"></em></small></button>
               <button class="round search-open" aria-label="搜索频道和人" title="搜索" data-ic="magnifying-glass"></button>
-              <button class="round primary new-channel" aria-label="创建频道和扫一扫" title="创建频道和扫一扫" data-ic="plus:bold" data-size="20"></button>
+              <button class="round new-channel" aria-label="创建频道和扫一扫" title="创建频道和扫一扫" data-ic="plus:bold" data-size="19"></button>
+              <button id="roomChat" class="round" aria-label="打开频道聊天" title="频道聊天"></button>
             </header>
             <label class="search"><span data-ic="magnifying-glass" data-size="19"></span><input type="search" placeholder="搜频道和人" autocomplete="off" aria-label="搜频道和人" /></label>
             <div id="channelTree" class="scroll"></div>
-            <div id="selfBar" class="self-bar glass"></div>
           </section>
 
           <!-- 私聊列表 -->
@@ -79,7 +80,7 @@
             <header class="list-head">
               <h1>私聊</h1>
               <button class="round search-open" aria-label="搜索" title="搜索" data-ic="magnifying-glass"></button>
-              <button id="newPrivate" class="round primary" aria-label="发起私聊和加好友" title="发起私聊和加好友" data-ic="plus:bold" data-size="20"></button>
+              <button id="newPrivate" class="round" aria-label="发起私聊和加好友" title="发起私聊和加好友" data-ic="user-plus"></button>
             </header>
             <label class="search"><span data-ic="magnifying-glass" data-size="19"></span><input type="search" placeholder="搜人和聊天记录" autocomplete="off" aria-label="搜人和聊天记录" /></label>
             <div id="privateList" class="scroll"></div>
@@ -108,9 +109,8 @@
           <section id="mePage" class="me-page scroll" aria-label="我" hidden></section>
         </div>
 
-        <!-- 手机：语音条和底部标签 -->
+        <!-- 手机：底部标签，麦克风在中间 -->
         <div class="bottom">
-          <div id="strip" class="strip" hidden></div>
           <nav id="tabs" class="tabs glass" aria-label="页面"><span id="tabPill" class="tab-pill" aria-hidden="true"></span></nav>
         </div>
       </div>

@@ -4,7 +4,8 @@ import { S, act, api, avatar, byTouch, bytes, changed, channelById, clientByUid,
 import { fail, hint, line, openDialog, openMenu, toast } from "./overlay.js";
 import { fileLink, thumbOf } from "./bbcode.js";
 import { uploadTo } from "./files.js";
-import { EVERYONE, excerptOf, withQuote } from "./format.js";
+import { canRecord, recordNote } from "./voice-note.js";
+import { EVERYONE, excerptOf, splitQuote, withQuote } from "./format.js";
 import { callable, peerName, privateMode, talkKey, writerOf } from "./talk.js";
 import { renderWhisper } from "./whisper.js";
 
@@ -77,6 +78,23 @@ export function insert(text, from = null) {
   input.setRangeText(text, from ?? input.selectionStart ?? end, end, "end");
   grow();
   renderComposer();
+}
+
+/** The words of a message that was taken back, for another try. */
+export function writeAgain(text) {
+  const { quote, body } = splitQuote(text);
+  $("chatInput").value = "";
+  if (quote) setReply({ name: quote.name, text: quote.text, source: "" });
+  insert(body, 0);
+  focusInput(true);
+}
+
+/** Tell the other one that we write: now and then, not with every letter. */
+let toldAt = 0;
+function tellTyping() {
+  if (!privateMode() || !$("chatInput").value.trim() || !clientByUid(S.local.peer) || Date.now() - toldAt < 4000) return;
+  toldAt = Date.now();
+  act("typing", { uid: S.local.peer }).catch(() => {});
 }
 
 export function callOut(name) {
@@ -159,11 +177,13 @@ function choose(props) {
 function attach(e) {
   if (!byTouch()) return void $("fileInput").click();
   const r = e.currentTarget.getBoundingClientRect();
+  const uid = privateMode() ? S.local.peer : null; // where it was begun is where it goes
   openMenu([
+    canRecord() ? { icon: "microphone", text: "录一段语音", run: () => recordNote((file) => sendFiles([file], uid)) } : null,
     { icon: "images", text: "相册里的图片和视频", run: () => choose({ accept: "image/*,video/*", multiple: true }) },
     { icon: "camera", text: "拍照", run: () => choose({ accept: "image/*", capture: "environment" }) },
     { icon: "file", text: "文件", run: () => $("fileInput").click() },
-  ], { x: r.left, y: r.top - 160 });
+  ], { x: r.left, y: r.top - 200 });
 }
 
 /** Pasting is easily done by accident: look at it first. Every screenshot comes as "image.png", so it gets a name of its own. */
@@ -246,7 +266,7 @@ export function wireComposer() {
   const input = $("chatInput");
   const enterSends = () => !(isPhone() && document.body.dataset.platform === "android");
   $("composer").addEventListener("submit", (e) => { e.preventDefault(); send(); });
-  input.addEventListener("input", () => { grow(); updatePicker(); renderComposer(); });
+  input.addEventListener("input", () => { grow(); tellTyping(); updatePicker(); renderComposer(); });
   input.addEventListener("click", updatePicker);
   input.addEventListener("blur", () => setTimeout(() => { if (document.activeElement !== input) closePicker(); }, 120));
   input.addEventListener("keydown", (e) => {

@@ -44,7 +44,10 @@ export function parseFileLink(value) {
 }
 
 export const isPicture = (name) => /\.(png|jpe?g|gif|webp)$/i.test(name);
-export const isVideo = (name) => /\.(mp4|m4v|mov|3gp|webm)$/i.test(name);
+/** What was spoken into this app: the length is in the name, because such a file does not say it. */
+export const spokenSeconds = (name) => Number(/^语音-\d{8}-\d{6}-(\d{1,3})s\.(?:webm|m4a|ogg)$/.exec(name)?.[1] ?? 0);
+export const isAudio = (name) => spokenSeconds(name) > 0 || /\.(ogg|oga|opus|mp3|m4a|aac|wav|flac)$/i.test(name);
+export const isVideo = (name) => !isAudio(name) && /\.(mp4|m4v|mov|3gp|webm)$/i.test(name);
 /** Named after its content by this app, or put into the shared folder by hand. */
 export const isSticker = (file) => isPicture(file.name) && !file.folder && (/^sticker-[0-9a-f]{32}\./.test(file.name) || /^\/stickers\/[^/]+$/.test(file.path));
 
@@ -57,6 +60,8 @@ function fileWords(link, label, full) {
   const file = parseFileLink(link);
   if (file && isSticker(file)) return "[表情]";
   if (file && isPicture(file.name)) return full ? `[图片] ${file.name}` : "[图片]";
+  if (file && spokenSeconds(file.name)) return `[语音] ${spokenSeconds(file.name)} 秒`;
+  if (file && isAudio(file.name)) return full ? `[音频] ${file.name}` : "[音频]";
   if (file && isVideo(file.name)) return full ? `[视频] ${file.name}` : "[视频]";
   return `文件：${file?.name ?? label}`;
 }

@@ -18,7 +18,8 @@ const ICONS = {
     identification-card user snowflake monitor monitor-play screencast corners-out corners-in picture-in-picture
     frame-corners eyedropper bell palette gauge heart arrow-bend-up-left arrow-line-up at cursor-text
     repeat repeat-once shuffle queue microphone-stage subtitles megaphone scissors keyboard
-    qr-code scan share-network flashlight globe playlist list-plus user-gear floppy-disk swap`,
+    qr-code scan share-network flashlight globe playlist list-plus user-gear floppy-disk swap
+    arrow-counter-clockwise arrow-bend-up-right push-pin push-pin-slash bell-slash timer sparkle folder`,
   bold: `arrow-up caret-down caret-left caret-right caret-up caret-up-down check hash minus plus x`,
   fill: `camera chat-circle-dots circle crown-simple ear envelope-simple folder folder-open gear-six hand-pointing
     identification-card image key keyboard microphone microphone-slash moon moon-stars music-note music-notes
@@ -27,7 +28,7 @@ const ICONS = {
     chats house game-controller sword crosshair trophy campfire film-slate book-open graduation-cap code
     briefcase airplane coffee heart lock-key bell hourglass-medium flag paint-brush headphones hash
     file file-zip file-text file-audio file-video chat-teardrop-text warning-circle funnel clock-counter-clockwise monitor monitor-play palette app-window check-circle info
-    download-simple play pause stop skip-forward skip-back microphone-stage megaphone flashlight playlist`,
+    download-simple play pause stop skip-forward skip-back microphone-stage megaphone flashlight playlist push-pin bell-slash timer`,
 };
 
 const out = {};
