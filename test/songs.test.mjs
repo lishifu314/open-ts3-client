@@ -7,7 +7,7 @@ import os from "node:os";
 import path from "node:path";
 import test from "node:test";
 import { deflateSync } from "node:zlib";
-import { around, hop, lineAt, minutes, placeOf } from "../gui/ui/song-time.js";
+import { around, hop, landings, lineAt, minutes, placeOf, steadyClock } from "../gui/ui/song-time.js";
 import { followLink, readLink, sameSong } from "../src/gui/song-links.mjs";
 import { parseLyrics, readLrc } from "../src/gui/song-lyrics.mjs";
 import { SongSite, coverAddress, readSources } from "../src/gui/song-site.mjs";
@@ -450,9 +450,51 @@ test("the words of a song: from NetEase, else from Kugou, else there is the gues
 test("the flake comes down when a word begins", () => {
   const times = [1, 1.2, 3, 10];
   const at = (seconds) => { const x = hop(times, seconds); return [x.from, x.to, Math.round(x.p * 100) / 100]; };
-  assert.deepEqual([at(0), hop(times, 0).waiting], [[0, 0, 0], true]);
+  assert.deepEqual([at(0), at(0.99)], [[0, 0, 0], [0, 0, 0]]);
   assert.deepEqual([at(1), at(1.1), at(1.2)], [[0, 0, 0], [0, 1, 0.5], [1, 1, 0]]);
   assert.deepEqual([at(2.5), at(2.79), at(3)], [[1, 1, 0], [1, 2, 0.5], [2, 2, 0]]);
   assert.deepEqual([at(5), at(99)], [[2, 2, 0], [3, 3, 0]]);
-  assert.ok(Math.abs(hop(times, 5).rest - 2) < 1e-9);
+  assert.ok(Math.abs(hop(times, 2.79).high - 1) < 1e-9);
+});
+
+test("nothing of the flake jumps from one picture to the next", () => {
+  const times = [1, 1.2, 1.65, 2.12, 2.6, 3.5, 3.9, 9, 9.42, 9.86, 10.04];
+  const most = { place: 0.05, high: 0.17, flat: 0.04, turn: 1.6, bob: 0.06 };
+  let before = null;
+  for (let s = 0; s < 13; s += 1 / 120) {
+    const x = hop(times, s);
+    assert.ok(Object.values(x).every(Number.isFinite), `at ${s}`);
+    const now = { place: x.from + (x.to - x.from) * x.p, high: x.high, flat: x.flat, turn: x.turn, bob: x.bob };
+    for (const key of Object.keys(before ?? {})) {
+      const off = Math.abs(now[key] - before[key]);
+      const step = key === "turn" ? Math.min(off % 60, 60 - (off % 60)) : off; // a sixth of a turn looks the same
+      assert.ok(step <= most[key], `${key} leaps by ${step} at ${s.toFixed(3)}`);
+    }
+    before = now;
+  }
+});
+
+test("the time of the song runs evenly, whatever the buffer does", () => {
+  const clock = steadyClock();
+  assert.equal(clock(50, 0, true), 50);
+  let shown = 50;
+  const buffers = [0, 0.18, -0.1, 0.25, 0.05];
+  for (let i = 1; i <= 600; i += 1) {
+    const now = i * (1000 / 60);
+    const next = clock(50 + now / 1000 - buffers[Math.floor(i / 60) % 5], now, true);
+    assert.ok(next >= shown && next - shown < 0.0215, `frame ${i}: ${next - shown}`);
+    shown = next;
+  }
+  assert.ok(Math.abs(shown - (60 - 0.05)) < 0.3);
+  assert.equal(clock(120, 10_016, true), 120, "somebody has jumped in the song");
+  assert.equal(clock(119.7, 10_032, false), 119.7, "it stands still: exactly there");
+  // At the end the place stays, and so does this: it does not run on and leap back.
+  const end = steadyClock();
+  let last = end(200, 0, true);
+  for (let i = 1; i <= 600; i += 1) { const next = end(200, i * (1000 / 60), true); assert.ok(next >= last && next < 200.8); last = next; }
+});
+
+test("words that come too fast are passed over", () => {
+  assert.deepEqual(landings([[1, 1.1, 1.2, 1.5], [], [1.55, 1.8], [5]]), [[0, 0], [0, 2], [2, 0], [2, 1], [3, 0]]);
+  assert.deepEqual(landings([]), []);
 });

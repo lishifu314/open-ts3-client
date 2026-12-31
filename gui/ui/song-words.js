@@ -2,11 +2,12 @@
 // when each one is sung, and a little snowflake hops along on the words.
 import { h, ic } from "./core.js";
 import { littleFlake } from "./crystals.js";
-import { hop, lineAt, minutes } from "./song-time.js";
+import { hop, landings, lineAt, minutes, steadyClock } from "./song-time.js";
 
 const HANDS_OFF_MS = 4000; // after scrolling by hand they stay where they are for so long
 const EARLY_S = 0.28; // the line grows before it is sung, so that the flake lands on it at its full size
 const FRAME_MS = 12;
+const EDGE = 0.17; // of the height: there the lines fade out. Where only three show it is more
 const NOTES = { loading: "正在找歌词…", failed: "歌词没取到" };
 
 const kept = { flake: true, shift: 0 };
@@ -31,16 +32,34 @@ export function lyricsPane({ jump, open, now }) {
   let playing = false;
   let frame = 0;
   let drawn = 0;
+  let clock = steadyClock();
+  let middles = null; // of each line, from the top of all of them
 
   /** All of it, with one's own finger; or three lines that only show. */
   const roomy = () => getComputedStyle(pane).overflowY !== "hidden";
   for (const type of ["touchmove", "wheel"]) pane.addEventListener(type, () => { if (roomy()) touchedAt = Date.now(); }, { passive: true });
   pane.addEventListener("click", (e) => { if (!roomy()) { e.stopPropagation(); open(); } }, true);
-  new ResizeObserver(() => { for (const spot of spots) spot.x = undefined; active = -2; if (pane.clientHeight) step(); }).observe(pane);
+  new ResizeObserver(() => { for (const spot of spots) spot.x = undefined; middles = null; active = -2; if (pane.clientHeight) { step(); fade(); } }).observe(pane);
+  pane.addEventListener("scroll", fade, { passive: true });
+
+  /** Towards the edges the lines grow faint. By hand, and not with a mask over all of it: with something moving below, that has to be drawn anew for every frame, and older phones flicker. */
+  function fade() {
+    const all = pane.clientHeight;
+    if (!all || !nodes.length) return;
+    middles ??= nodes.map(({ node }) => node.offsetTop + node.offsetHeight / 2);
+    const edge = all * (all < 170 ? 0.3 : EDGE);
+    const top = pane.scrollTop;
+    nodes.forEach(({ node }, i) => {
+      const x = Math.max(0, Math.min(1, Math.min(middles[i] - top, top + all - middles[i]) / edge));
+      const value = x >= 1 ? "" : (x * x * (3 - 2 * x)).toFixed(2);
+      if (node.style.opacity !== value) node.style.opacity = value;
+    });
+  }
 
   function show(next, phase) {
     lines = next;
     nodes = []; times = []; spots = [];
+    middles = null;
     active = -2;
     lit = null;
     touchedAt = 0;
@@ -54,12 +73,13 @@ export function lyricsPane({ jump, open, now }) {
         for (const old of pane.querySelectorAll(".word-go")) old.remove();
         if (!had) node.append(h("button", { class: "pill word-go", onclick: (e) => { e.stopPropagation(); e.currentTarget.remove(); touchedAt = 0; jump(line.time); } }, ic("play:fill", 14), `从 ${minutes(line.time)} 放`));
       });
-      if (words.length) line.words.forEach(([time], word) => { times.push(time); spots.push({ line: i, word }); });
-      else if (line.text) { times.push(line.time); spots.push({ line: i, word: -1 }); }
       return { node, words };
     });
+    const starts = lines.map((line) => (line.words?.length ? line.words.map((w) => w[0]) : line.text ? [line.time] : []));
+    for (const [line, word] of landings(starts)) { times.push(starts[line][word]); spots.push({ line, word: lines[line].words?.length ? word : -1 }); }
     pane.replaceChildren(flake, ...nodes.map((x) => x.node));
     step();
+    fade();
   }
 
   function measure(spot) {
@@ -72,18 +92,14 @@ export function lyricsPane({ jump, open, now }) {
   function moveFlake(place) {
     flake.hidden = !kept.flake || !spots.length;
     if (flake.hidden) return;
-    const { from, to, p, rest, length = 0 } = hop(times, place);
+    const { from, to, p, high, length, turn, flat, bob } = hop(times, place);
     const a = measure(spots[from]);
     const b = measure(spots[to]);
-    const loose = spots[from].word < 0;
-    const beat = loose && playing ? Math.abs(Math.sin((place * Math.PI) / 0.7)) : 0; // no words to hop on: a hop on the spot
-    const high = p ? (8 + 22 * length + Math.min(26, Math.abs(b.y - a.y) * 0.25)) * 4 * p * (1 - p) : beat * 7;
+    const words = spots[from].word >= 0;
+    const up = high * (7 + 24 * length + Math.min(26, Math.abs(b.y - a.y) * 0.25)) + (words ? 0 : bob * 7); // no words to hop on: a hop on the spot
     const x = a.x + (b.x - a.x) * p;
-    const y = a.y + (b.y - a.y) * p - high;
-    const flat = !p && !loose && rest < 0.12 ? 1 - 0.22 * Math.sin((rest / 0.12) * Math.PI) : 1;
-    const sway = !p && !loose && playing ? Math.sin(rest * 5) * 14 * Math.min(1, rest) : 0;
-    const angle = (from + p) * 60 + sway; // it looks the same after each sixth of a turn
-    flake.style.transform = `translate(${x.toFixed(1)}px, ${y.toFixed(1)}px) scale(${(2 - flat).toFixed(3)}, ${flat.toFixed(3)}) rotate(${angle.toFixed(1)}deg)`;
+    const y = a.y + (b.y - a.y) * p - up;
+    flake.style.transform = `translate3d(${x.toFixed(2)}px, ${y.toFixed(2)}px, 0) scale(${(1 + flat).toFixed(3)}, ${(1 - flat).toFixed(3)}) rotate(${(words ? turn : p * 60).toFixed(2)}deg)`;
   }
 
   function fill(place) {
@@ -101,13 +117,17 @@ export function lyricsPane({ jump, open, now }) {
   /** Once: everything to where the song is. */
   function step() {
     if (!lines.length || !pane.clientHeight) return;
-    const place = now() + kept.shift;
+    const place = clock(now(), performance.now(), playing) + kept.shift;
     const at = lineAt(lines, place + EARLY_S);
     if (at !== active) {
       const first = active === -2;
       const before = nodes[active];
+      if (before?.words.length) { // all of it white, and from there it grows dim: not at once
+        for (const word of before.words) { word.classList.add("sung"); word.style.removeProperty("--p"); }
+        void getComputedStyle(before.words.at(-1)).color;
+        for (const word of before.words) word.classList.remove("sung");
+      }
       before?.node.classList.remove("now");
-      for (const word of before?.words ?? []) { word.classList.remove("sung"); word.style.removeProperty("--p"); }
       if (first) for (const { node } of nodes) node.classList.remove("now");
       nodes[at]?.node.classList.add("now");
       active = at;

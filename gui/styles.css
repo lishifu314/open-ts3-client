@@ -617,20 +617,21 @@ a.line, a.pill, a.text-btn { text-decoration: none; }
 .reading .song-names { margin: 0; text-align: left; }
 .silent.song-now { grid-template-rows: auto auto 12px auto auto; }
 .silent .song-words { visibility: hidden; }
-.song-words { grid-area: words; position: relative; min-height: 0; margin: 6px 0 4px; overflow: hidden; overscroll-behavior: contain; scrollbar-width: none; text-align: center; -webkit-mask-image: linear-gradient(transparent, #000 26%, #000 74%, transparent); mask-image: linear-gradient(transparent, #000 26%, #000 74%, transparent); }
+.song-words { grid-area: words; position: relative; min-height: 0; margin: 6px 0 4px; overflow: hidden; overscroll-behavior: contain; scrollbar-width: none; text-align: center; }
 .song-words::before, .song-words::after { content: ""; display: block; height: calc(50% - 24px); }
-.reading .song-words { --word: 25px; overflow: hidden auto; -webkit-mask-image: linear-gradient(transparent, #000 14%, #000 84%, transparent); mask-image: linear-gradient(transparent, #000 14%, #000 84%, transparent); }
+.reading .song-words { --word: 25px; overflow: hidden auto; }
 .word { position: relative; padding: 9px 6px 7px; border-radius: 14px; font-size: var(--word); font-weight: 650; line-height: 1.36; color: rgba(226, 236, 250, .5); scale: .84; transition: scale .3s cubic-bezier(.2, .8, .2, 1), color .3s; }
 .song-now:not(.reading) .word { padding: 7px 6px 4px; }
 .word small { display: block; margin-top: 2px; font-size: .68em; font-weight: 400; line-height: 1.4; }
 .word.now { color: #fff; scale: 1; text-shadow: 0 1px 12px rgba(4, 14, 40, .35); }
 .word i { font-style: normal; white-space: pre-wrap; }
+.word:not(.now) i { transition: color .35s; }
 /* Word by word: each is filled from the left while it is sung. */
 .word.now:has(i) { color: rgba(226, 236, 250, .5); text-shadow: none; }
 .word.now i { --p: 0%; color: transparent; background: linear-gradient(90deg, #fff calc(var(--p) - 16%), rgba(226, 236, 250, .5) var(--p)); background-clip: text; -webkit-background-clip: text; }
 .word.now i.sung { color: #fff; background: none; }
-.word-flake { position: absolute; z-index: 2; left: 0; top: 0; width: 22px; height: 22px; margin: -19px 0 0 -11px; color: #fff; filter: drop-shadow(0 0 5px rgba(120, 200, 255, .95)); pointer-events: none; will-change: transform; }
-.word-flake svg { display: block; width: 100%; height: 100%; }
+.word-flake { position: absolute; z-index: 2; left: 0; top: 0; width: 22px; height: 22px; margin: -19px 0 0 -11px; color: #fff; pointer-events: none; will-change: transform; }
+.word-flake svg { display: block; width: 100%; height: 100%; overflow: visible; }
 .word-go { position: absolute; right: 4px; top: 50%; translate: 0 -50%; min-height: 34px; padding: 0 13px; font-size: 13px; background: var(--blue); color: #fff; box-shadow: var(--blue-shadow); }
 .song-none { display: grid; place-items: center; height: 48px; margin: 0; font-size: 15px; color: rgba(226, 236, 250, .7); }
 .song-time { grid-area: time; display: flex; align-items: center; gap: 9px; font-size: 13px; font-variant-numeric: tabular-nums; color: rgba(226, 236, 250, .84); }
@@ -654,7 +655,7 @@ a.line, a.pill, a.text-btn { text-decoration: none; }
 .ice-button.big { width: clamp(76px, 25cqw, 88px); margin: 10px 0; background: none; box-shadow: none; }
 .ice-button.big > * { grid-area: 1 / 1; }
 .ice-ring { position: relative; display: grid; place-items: center; width: 100%; height: 100%; border-radius: 50%; box-shadow: 0 0 22px rgba(130, 205, 255, .34); }
-.ice-flake { position: absolute; z-index: -1; left: 50%; top: 50%; width: 164px; height: 164px; margin: -82px; background: url(media/flake-me.svg) center / contain; opacity: .62; -webkit-mask-image: radial-gradient(circle, transparent 26%, #000 27%, #000 40%, transparent 70%); mask-image: radial-gradient(circle, transparent 26%, #000 27%, #000 40%, transparent 70%); pointer-events: none; }
+.ice-flake { position: absolute; z-index: -1; left: 50%; top: 50%; width: 164px; height: 164px; margin: -82px; background: url(media/flake-halo.svg) center / contain; pointer-events: none; }
 .song-loud { display: flex; align-items: center; gap: 12px; width: 240px; padding: 8px 14px; }
 .song-loud output { min-width: 26px; text-align: right; font-size: 13px; font-variant-numeric: tabular-nums; color: var(--soft); }
 .lyrics-menu { display: flex; flex-direction: column; gap: 6px; width: 260px; padding: 10px 8px 4px; }
@@ -1194,7 +1195,7 @@ textarea.song-link { resize: none; font-size: 15px; line-height: 22px; }
     .song-now:not(.silent) .cover.big { border-radius: 26px; }
     .song-now:not(.silent) .song-names { margin: 14px 0 10px; text-align: center; }
     .song-now:not(.silent) .song-names h3 { -webkit-line-clamp: 2; }
-    .song-now:not(.silent) .song-words { overflow: hidden auto; margin: 0 0 8px; text-align: left; -webkit-mask-image: linear-gradient(transparent, #000 14%, #000 84%, transparent); mask-image: linear-gradient(transparent, #000 14%, #000 84%, transparent); }
+    .song-now:not(.silent) .song-words { overflow: hidden auto; margin: 0 0 8px; text-align: left; }
     .song-now:not(.silent) .word { padding: 10px 6px 8px; transform-origin: 0 50%; }
     .song-buttons { max-width: 540px; }
   }
