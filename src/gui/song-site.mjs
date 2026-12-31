@@ -11,7 +11,9 @@
 import net from "node:net";
 import { createHash } from "node:crypto";
 import { imageType } from "./file-store.mjs";
+import { followLink, sameSong } from "./song-links.mjs";
 import { parseLyrics } from "./song-lyrics.mjs";
+import { addWords, readWords } from "./song-words.mjs";
 
 const TIMEOUT_MS = 15_000;
 const SEARCH_TIMEOUT_MS = 30_000; // YouTube takes its time
@@ -21,8 +23,13 @@ const LIST_MS = 20_000; // the list may be in another order and as long as befor
 const RETRY_MS = [3000, 6000, 15_000, 30_000];
 const WATCH_MS = 40_000; // the page says again and again that somebody looks
 const AFTER_ORDER_MS = 350;
-const MAX_QUEUE = 300;
-const MAX_SONGS = 1500; // that can still be asked for, as the site gave them
+const MAX_QUEUE = 500;
+const MAX_SONGS = 5000; // that can still be asked for, as the site gave them
+const MAX_LIST = 200; // songs in one list of the site
+const MAX_IMPORT = 1000;
+const BETWEEN_MS = 70; // when many songs are asked for one after the other
+const BETWEEN_SEARCHES_MS = 350;
+const BETWEEN_YOUTUBE_MS = 1200; // it turns away who asks too fast
 const MAX_LYRICS = 30;
 const MAX_COVERS = 80; // pictures kept in memory
 const MAX_COVER_KEYS = 2000;
@@ -32,7 +39,7 @@ export const PAGE = 20; // results at a time
 const ID = /[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/i;
 
 /** Where songs come from, in the order of the site. */
-export const SOURCES = [["netease", "网易云"], ["qq", "QQ 音乐"], ["kugou", "酷狗"], ["bilibili", "哔哩哔哩"], ["youtube", "YouTube"], ["local", "本地"]];
+export const SOURCES = [["netease", "网易云"], ["qq", "QQ 音乐"], ["kugou", "酷狗"], ["bilibili", "哔哩哔哩"], ["youtube", "YouTube"], ["local", "本地"], ["spotify", "Spotify"]];
 const sourceName = (id) => SOURCES.find(([key]) => key === id)?.[1] ?? id;
 
 const text = (value, max = 200) => String(value ?? "").replace(/[\u0000-\u001f\u007f]/g, " ").trim().slice(0, max);
@@ -84,6 +91,8 @@ export class SongSite {
   #songs = new Map(); // key -> as the site gave it
   #covers = new Map(); // key -> { url, job?, used? }
   #lyrics = new Map(); // song -> promise of the lines
+  #words = new Map(); // the same with the time of each word, or null
+  wordsFrom = "https://music.163.com"; // the only one that hands them out
   #generation = 0;
   #light = true; // whether it can tell the song without the whole list
   #listed = { key: "", at: 0, queue: [] }; // the list as it was given last
@@ -98,7 +107,10 @@ export class SongSite {
     this.phase = "off"; // "off" | "connecting" | "password" | "bot" (which one?) | "on" | "error"
     this.message = "";
     this.player = null;
-    this.sources = SOURCES.map(([id, name]) => ({ id, name }));
+    this.sources = SOURCES.slice(0, 5).map(([id, name]) => ({ id, name }));
+    this.user = { role: "", name: "", free: false }; // who we are there; free: may do what guests may not
+    this.finished = null; // { at, words, failed }: what became of the last one
+    this.job = null; // something with many songs: { what, name, done, total, missed }
     this.source = "netease";
     this.#light = true;
     this.#listed = { key: "", at: 0, queue: [] };
@@ -128,14 +140,14 @@ export class SongSite {
     this.#about = null;
     this.#cookies.clear();
     this.#bot = "";
-    for (const map of [this.#songs, this.#covers, this.#lyrics]) map.clear();
+    for (const map of [this.#songs, this.#covers, this.#lyrics, this.#words]) map.clear();
     this.origin = "";
     this.#reset();
     this.onChange();
   }
 
   state() {
-    return { phase: this.phase, message: this.message, player: this.player, sources: this.sources, source: this.source };
+    return { phase: this.phase, message: this.message, player: this.player, sources: this.sources, source: this.source, user: this.user, job: this.job, finished: this.finished };
   }
 
   #set(phase, message = "") {
@@ -214,17 +226,66 @@ export class SongSite {
     await this.#entered();
   }
 
-  /** A guest's session with the bot, and which bot it is. One at a time. */
-  #enter() {
+  /** A session with the bot, a guest's if there is none yet, and which bot it is. One at a time. */
+  #enter(ended = false) {
     this.#entering ??= (async () => {
-      await this.#ask("/api/session/guest", { body: {}, again: false }).catch((error) => {
-        if (error.password || !error.status) throw error;
-        if (error.status === 403) throw new Error("点歌站没有开访客，用网站页登录");
-        // Some take orders without a session.
-      });
+      const session = [...this.#cookies.keys()].some((name) => name !== "site_auth");
+      if (ended || !session || !await this.#whoami()) {
+        await this.#ask("/api/session/guest", { body: {}, again: false }).catch((error) => {
+          if (error.password || !error.status) throw error;
+          if (error.status === 403) throw new Error("点歌站没有开访客，要用账号登录");
+          // Some take orders without a session.
+        });
+        await this.#whoami();
+      }
       if (!this.#bot) this.#bot = await this.#findBot();
     })().finally(() => { this.#entering = null; });
     return this.#entering;
+  }
+
+  /** Who we are there. False when the session has ended. */
+  async #whoami() {
+    const me = await this.#ask("/api/session/me", { again: false }).catch((error) => { if (error.password || error.network) throw error; return null; });
+    if (!me?.role) return false;
+    const user = { role: text(me.role, 20), name: text(me.username, 40), free: me.role === "admin" || Boolean(me.capabilities?.includes?.("player.control")) };
+    if (JSON.stringify(user) !== JSON.stringify(this.user)) { this.user = user; this.onChange(); }
+    return true;
+  }
+
+  /** With an account of the bot's own web page: an administrator, or someone who was given one. */
+  async signIn(name, password) {
+    if (!name || !password) throw new Error("用户名和密码都要填");
+    const res = await this.#send("/api/session/login", { method: "POST", body: { username: String(name).trim(), password: String(password) } });
+    const answer = await res.json().catch(() => null);
+    if (res.status === 401 && text(answer?.error) === "未登录") { this.#set("password"); throw new Error("先填点歌站的口令"); }
+    if (res.status === 401 || res.status === 400) throw new Error("用户名或密码不对");
+    if (res.status === 429) throw new Error("试得太多了，过一会儿再来");
+    if (!res.ok) throw new Error(`点歌站返回 ${res.status}`);
+    await this.#whoami();
+    if (!this.user.role || this.user.role === "guest") throw new Error("账号是对的，但点歌站还是把我们当访客，要看看网站的代理是不是换掉了登录");
+    this.#keep();
+    return { user: this.user };
+  }
+
+  async signOut() {
+    await this.#ask("/api/session/logout", { body: {}, again: false }).catch(() => {});
+    await this.#enter(true);
+    this.#keep();
+  }
+
+  /** What an administrator can change: what guests may do, and what the bot does by itself. */
+  async rules() {
+    const [settings, profile] = await Promise.all([this.#ask("/api/bot/settings"), this.#ask(this.#at("/profile")).catch(() => ({}))]);
+    const switches = (from) => Object.fromEntries(Object.entries(from ?? {}).filter(([key, value]) => /^\w{2,40}$/.test(key) && typeof value === "boolean"));
+    return { guests: switches(settings.guestMode?.permissions), pauseWhenEmpty: settings.autoPauseOnEmpty === true, profile: switches(profile) };
+  }
+
+  async setRule(part, key, on) {
+    if (!/^\w{2,40}$/.test(key)) throw new Error("没有这一项");
+    if (part === "guests") await this.#ask("/api/bot/settings", { body: { guestMode: { permissions: { [key]: Boolean(on) } } } });
+    else if (part === "pauseWhenEmpty") await this.#ask("/api/bot/settings", { body: { autoPauseOnEmpty: Boolean(on) } });
+    else if (part === "profile") await this.#ask(this.#at("/profile"), { method: "PUT", body: { [key]: Boolean(on) } });
+    else throw new Error("没有这一项");
   }
 
   /** The bots that the site has; or the one that its page speaks of. */
@@ -287,7 +348,7 @@ export class SongSite {
       const says = text(answer?.error);
       // "未登录" is the site's own door; the bot behind it says "unauthenticated".
       if (says === "unauthenticated" && again) {
-        await this.#enter();
+        await this.#enter(true);
         return this.#ask(path, { method, body, timeout, again: false });
       }
       if (says !== "unauthenticated") {
@@ -298,7 +359,7 @@ export class SongSite {
     }
     if (!res.ok || answer === null) {
       const says = text(answer?.error ?? answer?.message);
-      const words = res.status === 403 ? "点歌站不让访客这样做" : res.status === 429 ? "点得太快了，等一下" : says || `点歌站返回 ${res.status}`;
+      const words = res.status === 403 ? (this.user.role === "guest" || !this.user.role ? "点歌站不让访客这样做" : "这个账号没有这个权限") : res.status === 429 ? "点得太快了，等一下" : says || `点歌站返回 ${res.status}`;
       throw mistake(words, { status: res.status });
     }
     return answer;
@@ -370,6 +431,7 @@ export class SongSite {
   #about = null;
   /** Where one can search, and where the site does so by itself. */
   async #lookAround() {
+    if (!this.user.role) await this.#whoami().catch(() => {});
     const [sources, chosen] = await Promise.all([this.#ask("/api/music/providers").catch(() => null), this.#ask("/site/source").catch(() => null)]);
     const found = readSources(sources);
     if (found.length) this.sources = found;
@@ -445,16 +507,31 @@ export class SongSite {
       if (!same.length) { this.#poll(1); throw new Error("队列已经变了，再看一眼"); }
       return same.reduce((best, i) => (Math.abs(i - value.index) < Math.abs(best - value.index) ? i : best));
     };
+    // Guests may not jump in the list. But they may play a song now, and take one out: that is the same.
+    const jump = async (index) => {
+      const { queue = [], status } = await this.#ask(this.#at("/queue"));
+      const raw = queue[index];
+      if (!raw) throw new Error("队列已经变了，再看一眼");
+      const now = Math.max(queue.findIndex((x) => x.url && x.url === status?.currentSong?.url), this.player?.index ?? -1);
+      const { url: _old, ...song } = raw;
+      const answer = await post("/play-now-song", { song });
+      if (answer?.ok !== false) await this.#ask(this.#at(`/queue/${index + (index > now ? 2 : 1)}`), { method: "DELETE" }).catch(() => {});
+      return answer;
+    };
     const calls = {
       add: () => post("/add-song", mine()),
       after: () => post("/play-next-song", mine()),
       now: () => post("/play-now-song", mine()),
-      at: async () => post("/play-at", { index: await place() }),
+      at: async () => { const index = await place(); return this.user.free ? post("/play-at", { index }) : jump(index); },
       remove: async () => this.#ask(this.#at(`/queue/${await place() + 1}`), { method: "DELETE" }), // counted from one there
       clear: () => post("/clear"),
       play: () => post(value ? "/resume" : "/pause"),
       next: () => post("/next"),
-      prev: () => post("/prev"),
+      prev: () => {
+        if (this.user.free) return post("/prev");
+        if (!(this.player?.index > 0)) throw new Error("前面没有歌了");
+        return jump(this.player.index - 1);
+      },
       seek: () => post("/seek", { position: Math.max(0, number(value)) }),
       volume: () => post("/volume", { volume: Math.round(Math.min(100, Math.max(0, number(value)))) }),
       mode: () => post("/mode", { mode: MODES.includes(value) ? value : "seq" }),
@@ -477,7 +554,8 @@ export class SongSite {
     const answer = await this.#ask(`/api/music/search?platform=${encodeURIComponent(platform)}&q=${encodeURIComponent(q)}&limit=${PAGE}&offset=${from}`, { timeout: SEARCH_TIMEOUT_MS });
     const raw = Array.isArray(answer) ? answer : answer.songs ?? answer.results ?? answer.data ?? [];
     const songs = (Array.isArray(raw) ? raw : []).map((song) => this.#song({ platform, ...song })).filter(Boolean);
-    return { songs, more: songs.length >= PAGE };
+    const lists = from ? [] : (Array.isArray(answer.playlists) ? answer.playlists : []).slice(0, 12).filter((x) => x?.id && x.name).map((x) => ({ id: text(x.id, 80), platform: text(x.platform, 20) || platform, name: text(x.name, 80), count: Math.round(number(x.songCount)), cover: this.#cover(x.coverUrl) }));
+    return { songs, lists, more: songs.length >= PAGE };
   }
 
   /** What was played, the newest first, each song once. */
@@ -486,6 +564,167 @@ export class SongSite {
     const { history = [] } = await this.#ask(this.#at("/history?limit=60"));
     const seen = new Set();
     return { songs: (Array.isArray(history) ? history : []).map((song) => this.#song(song)).filter((song) => song && !seen.has(song.key) && seen.add(song.key)).slice(0, 40) };
+  }
+
+  /* ---------------- lists ---------------- */
+
+  /** Everybody who opens the site has the same ones. */
+  async #readLists() {
+    const { playlists } = await this.#ask("/site/playlists");
+    return (Array.isArray(playlists) ? playlists : []).filter((x) => x && Array.isArray(x.songs)).map((x) => ({ id: String(x.id), name: text(x.name, 60) || "没有名字", songs: x.songs }));
+  }
+
+  async lists() {
+    return { lists: (await this.#readLists()).map(({ id, name, songs }) => ({ id, name, count: songs.length, covers: songs.slice(0, 60).map((s) => this.#cover(s.coverUrl)).filter(Boolean).slice(0, 4) })) };
+  }
+
+  /** By its number, or by its name: writing it may have given it another number. */
+  async #list({ id, name }) {
+    const lists = await this.#readLists();
+    const list = lists.find((x) => x.id === String(id)) ?? lists.find((x) => x.name === name);
+    if (!list) throw new Error("这张歌单已经没有了");
+    return list;
+  }
+
+  async list(which) {
+    const { id, name, songs } = await this.#list(which);
+    return { id, name, songs: songs.map((song) => this.#song(song)).filter(Boolean) };
+  }
+
+  /** The same name is written over: that is how the site changes one. */
+  async #write(name, songs) {
+    const title = text(name, 40);
+    if (!title) throw new Error("歌单要有名字");
+    await this.#ask("/site/playlists", { body: { name: title, songs: songs.slice(0, MAX_LIST).map(bare) }, timeout: SEARCH_TIMEOUT_MS });
+  }
+
+  async addToList(which, key) {
+    const song = this.#known(key);
+    const { name, songs } = await this.#list(which);
+    if (songs.some((x) => String(x.id) === String(song.id) && x.platform === song.platform)) return { name, already: true };
+    if (songs.length >= MAX_LIST) throw new Error(`一张歌单最多 ${MAX_LIST} 首`);
+    await this.#write(name, [...songs, song]);
+    return { name, already: false };
+  }
+
+  async takeFromList(which, key, index) {
+    const { name, songs } = await this.#list(which);
+    const keyOf = (x) => `${text(x?.platform, 20) || "netease"}:${text(x?.id, 300)}`;
+    const at = keyOf(songs[index]) === key ? index : songs.findIndex((x) => keyOf(x) === key);
+    if (at < 0) return;
+    await this.#write(name, songs.filter((_, i) => i !== at));
+  }
+
+  async renameList(which, to) {
+    const list = await this.#list(which);
+    const title = text(to, 40);
+    if (title === list.name) return;
+    if ((await this.#readLists()).some((x) => x.name === title)) throw new Error("已经有一张叫这个名字了");
+    await this.#write(title, list.songs);
+    await this.#remove(list.id);
+  }
+
+  async removeList(which) { await this.#remove((await this.#list(which)).id); }
+  async #remove(id) { await this.#ask(`/site/playlists/${encodeURIComponent(id)}`, { method: "DELETE" }); }
+
+  /** The songs of a link from another program, or of a list that was found by searching, to look at first. */
+  async peek({ link, platform: where, id: which }) {
+    const found = which ? { platform: text(where, 20), kind: "playlist", id: text(which, 80) } : await followLink(link).catch(() => { throw new Error("短链接打不开，换成完整的链接"); });
+    if (!found) throw new Error("认不出这个链接。支持网易云、QQ 音乐、酷狗、YouTube 和 Spotify 的歌单");
+    const { platform, kind, id } = found;
+    const at = `/api/music/${kind}/${encodeURIComponent(id)}`;
+    const from = `?platform=${platform}`;
+    const answer = await this.#ask(platform === "spotify" ? `/site/spotify/${encodeURIComponent(id)}` : `${at}${from}`, { timeout: 60_000 });
+    const songs = (Array.isArray(answer.songs) ? answer.songs : []).slice(0, MAX_IMPORT).map((song) => this.#song({ platform, ...song })).filter(Boolean);
+    if (!songs.length) throw new Error("这张歌单是空的，或者没有公开");
+    let name = text(answer.name, 40);
+    if (!name && kind === "playlist") name = text((await this.#ask(`${at}/detail${from}`).catch(() => null))?.playlist?.name, 40);
+    return { name: name || (kind === "album" ? songs[0].album : "") || "导入的歌单", from: sourceName(platform), foreign: platform === "spotify", songs };
+  }
+
+  /* ---------------- many songs at once ---------------- */
+
+  #work(what, name, total, run) {
+    if (this.job) throw new Error("上一件还没做完，等一下或者先停掉它");
+    const job = { what, name, done: 0, total, missed: [] };
+    const generation = this.#generation;
+    this.#stop = false;
+    this.job = job;
+    this.onChange();
+    const step = async (ms) => {
+      job.done += 1;
+      this.job = { ...job };
+      this.onChange();
+      await new Promise((resolve) => { setTimeout(resolve, ms); });
+      return !this.#stop && generation === this.#generation;
+    };
+    (async () => {
+      let words = "";
+      try { words = await run(step, job); } catch (error) { words = `${what}停下了：${error.message}`; job.failed = true; }
+      if (generation !== this.#generation) return;
+      this.job = null;
+      this.finished = { at: Date.now(), words, failed: Boolean(job.failed) };
+      this.#listed.at = 0;
+      this.onChange();
+      if (this.#watched > Date.now()) this.#poll(1);
+    })();
+  }
+
+  #stop = false;
+  stopWork() { this.#stop = true; }
+
+  /** All of these behind the list, or instead of it. */
+  addAll({ keys, name, instead = false }) {
+    const songs = (Array.isArray(keys) ? keys : []).slice(0, MAX_IMPORT).map((key) => this.#known(key));
+    if (!songs.length) throw new Error("里面没有歌");
+    const by = text(this.me(), 40);
+    const mark = by ? { orderedBy: { n: by, c: colourOf(by) } } : {};
+    this.#work("加进队列", text(name, 60), songs.length, async (step, job) => {
+      if (instead) await this.#ask(this.#at("/clear"), { body: {} });
+      let added = 0;
+      for (const song of songs) {
+        const same = song.platform === "spotify" ? await this.#elsewhere(song) : song;
+        if (same) { await this.#ask(this.#at("/add-song"), { body: { song: { ...bare(same), ...mark } }, timeout: SEARCH_TIMEOUT_MS }); added += 1; } else job.missed.push(song.name);
+        if (!await step({ spotify: BETWEEN_SEARCHES_MS, youtube: BETWEEN_YOUTUBE_MS }[song.platform] ?? BETWEEN_MS)) break;
+      }
+      return `加了 ${added} 首${job.missed.length ? `，${job.missed.length} 首没找到` : ""}`;
+    });
+  }
+
+  /** As a list of the site; more than one when it is too long for one. Says so when a list has that name already. */
+  async saveAll({ keys, name, replace = false }) {
+    const songs = (Array.isArray(keys) ? keys : []).slice(0, MAX_IMPORT).map((key) => this.#known(key));
+    const title = text(name, 34);
+    if (!title) throw new Error("歌单要有名字");
+    if (!songs.length) throw new Error("里面没有歌");
+    if (!replace && (await this.#readLists()).some((x) => x.name === title || x.name === `${title} 1`)) return { exists: true };
+    const foreign = songs.some((song) => song.platform === "spotify");
+    this.#work("存歌单", title, foreign ? songs.length : 1, async (step, job) => {
+      const good = [];
+      for (const song of songs) {
+        if (song.platform !== "spotify") { good.push(song); continue; }
+        const same = await this.#elsewhere(song);
+        if (same) good.push(same); else job.missed.push(song.name);
+        if (!await step(BETWEEN_SEARCHES_MS)) return "停下了，什么也没存";
+      }
+      if (!good.length) throw new Error("一首也没找到");
+      const parts = Math.ceil(good.length / MAX_LIST);
+      for (let i = 0; i < parts; i += 1) await this.#write(parts > 1 ? `${title} ${i + 1}` : title, good.slice(i * MAX_LIST, (i + 1) * MAX_LIST));
+      return `存好了 ${good.length} 首${parts > 1 ? `，分成 ${parts} 张` : ""}${job.missed.length ? `，${job.missed.length} 首没找到` : ""}`;
+    });
+    return { exists: false };
+  }
+
+  /** A song of a place that the bot cannot play from: the same one where it can. */
+  async #elsewhere(song, where = ["netease", "qq"]) {
+    const singer = String(song.artist ?? "").split(/\s*[/、,]\s*/)[0];
+    for (const platform of where) {
+      if (!this.sources.some((x) => x.id === platform)) continue;
+      const answer = await this.#ask(`/api/music/search?platform=${platform}&q=${encodeURIComponent(`${song.name} ${singer}`.slice(0, 100))}&limit=10&offset=0`, { timeout: SEARCH_TIMEOUT_MS }).catch((error) => { if (error.password || error.network) throw error; return null; });
+      const same = sameSong(song, (answer?.songs ?? []).map((x) => ({ platform, ...x })));
+      if (same) return same;
+    }
+    return null;
   }
 
   /** Lines of { time, text, translation }. */
@@ -502,6 +741,31 @@ export class SongSite {
     this.#lyrics.set(key, job);
     job.catch(() => this.#lyrics.delete(key));
     if (this.#lyrics.size > MAX_LYRICS) this.#lyrics.delete(this.#lyrics.keys().next().value);
+    return job;
+  }
+
+  /** The lines again, and when each word is sung. Null when nobody has written that down. */
+  words(key) {
+    const known = this.#words.get(key);
+    if (known) return known;
+    const song = this.#songs.get(String(key));
+    if (!song) return Promise.resolve(null);
+    const job = (async () => {
+      const lines = await this.lyrics(key).catch(() => []);
+      const same = song.platform === "netease";
+      if (!same && !lines.length) return null;
+      // Songs from elsewhere: the same recording at NetEase, if it is there.
+      const named = { ...song, name: song.m?.n || song.name, artist: song.m?.a || song.artist };
+      const id = same ? song.id : (await this.#elsewhere(named, ["netease"]))?.id;
+      if (!/^\d+$/.test(String(id ?? ""))) return null;
+      const res = await fetch(`${this.wordsFrom}/api/song/lyric/v1?id=${id}&cp=false&tv=0&lv=0&rv=0&kv=0&yv=0&ytv=0&yrv=0`, { headers: { "User-Agent": "Mozilla/5.0", Referer: "https://music.163.com/" }, signal: AbortSignal.timeout(TIMEOUT_MS) });
+      if (!res.ok) throw new Error(`逐字歌词取不到（${res.status}）`);
+      const answer = await res.json();
+      return addWords(lines, readWords(answer?.yrc?.lyric), same);
+    })();
+    this.#words.set(key, job);
+    job.catch(() => this.#words.delete(key));
+    if (this.#words.size > MAX_LYRICS) this.#words.delete(this.#words.keys().next().value);
     return job;
   }
 

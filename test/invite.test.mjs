@@ -7,7 +7,7 @@ import { clientWords } from "../src/gui/client-words.mjs";
 const UID = "9f6hR1tq0XZ4hJ0mVQpQy7b3a1c=";
 
 test("what is written into a code is read from it", () => {
-  const server = { address: "ts.lishifu.win:9988", uid: "abc+/=", name: "雪花 & 朋友", password: "p&w=1" };
+  const server = { address: "ts.example.com:9988", uid: "abc+/=", name: "雪花 & 朋友", password: "p&w=1" };
   const channel = readInvite(inviteLink({ server, channel: { id: 12, name: "听歌 #1", password: "进来" } }));
   assert.deepEqual(channel, { server, channel: { id: 12, name: "听歌 #1", password: "进来" }, friend: null });
   const friend = readInvite(inviteLink({ server: { ...server, password: "" }, friend: { uid: UID, name: "李十敷" } }));

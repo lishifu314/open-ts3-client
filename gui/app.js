@@ -16,7 +16,7 @@ import { onSignal, forgetShares, renderShareBar, renderStage, resetShares, wireS
 import { onAlert, renderAlerts } from "./ui/alerts.js";
 import { renderPhone } from "./ui/phone.js";
 import { openMyCode, openScan, renderLinks } from "./ui/scan.js";
-import { closeSongs, isOwn, openSongMenu, renderSongs } from "./ui/songs.js";
+import { closeSongs, isOwn, openLists, openSongMenu, renderSongs } from "./ui/songs.js";
 import { renderSounds } from "./ui/sounds.js";
 import { stripHere, wireStrip } from "./ui/strips.js";
 import { renderPages, wireSwipes } from "./ui/swipe.js";
@@ -92,7 +92,6 @@ function plusMenu(e, first, code) {
 function renderMusic() {
   renderSongs();
   $("musicReload").hidden = isOwn();
-  $("songMenu").hidden = !isOwn();
   const url = S.state.settings.musicUrl;
   const { phase, detail } = music.status;
   const failed = phase === "error";
@@ -249,6 +248,7 @@ function wire() {
   $("musicRetry").addEventListener("click", () => music.reload());
   $("musicReload").addEventListener("click", () => music.reload());
   $("songMenu").addEventListener("click", openSongMenu);
+  $("songLists").addEventListener("click", openLists);
   for (const input of document.querySelectorAll(".search input")) input.addEventListener("input", () => { S.local.search = input.value; render(); });
   for (const button of document.querySelectorAll(".search-open")) {
     button.addEventListener("click", () => { const box = button.closest(".list-col").querySelector(".search"); box.classList.toggle("open"); if (box.classList.contains("open")) box.querySelector("input").focus(); else { box.querySelector("input").value = ""; S.local.search = ""; render(); } });

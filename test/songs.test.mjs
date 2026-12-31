@@ -6,9 +6,11 @@ import http from "node:http";
 import os from "node:os";
 import path from "node:path";
 import test from "node:test";
-import { around, lineAt, minutes, placeOf } from "../gui/ui/song-time.js";
+import { around, hop, lineAt, minutes, placeOf } from "../gui/ui/song-time.js";
+import { followLink, readLink, sameSong } from "../src/gui/song-links.mjs";
 import { parseLyrics, readLrc } from "../src/gui/song-lyrics.mjs";
 import { SongSite, coverAddress, readSources } from "../src/gui/song-site.mjs";
+import { addWords, readWords } from "../src/gui/song-words.mjs";
 import { AppStore, normalizeSongSite } from "../src/gui/store.mjs";
 import { tidy, until } from "../scripts/stand-in.mjs";
 
@@ -18,7 +20,7 @@ const song = (id, more = {}) => ({ id: String(id), name: `歌 ${id}`, artist: "�
 async function site(t, { door = true, bots = true } = {}) {
   const seen = [];
   const bodies = [];
-  const st = { queue: [song(1), song(2), song(3)], at: 0, paused: false, elapsed: 12, sessions: 1, allow: true, refuse: "" };
+  const st = { queue: [song(1), song(2), song(3)], at: 0, paused: false, elapsed: 12, sessions: 1, allow: true, refuse: "", rules: { addToQueue: true, removeClear: true }, autoPause: false, profile: { avatarEnabled: true }, next: 9, lists: [{ id: 7, name: "冬", songs: [song(1), song(2)] }, { id: 8, name: "空", songs: [] }] };
   const server = http.createServer((req, res) => {
     let body = "";
     req.on("data", (d) => { body += d; }).on("end", () => {
@@ -33,10 +35,30 @@ async function site(t, { door = true, bots = true } = {}) {
       if (url.pathname === "/a.js") return send(200, `const BOT="${BOT}";fetch("/api/player/"+BOT)`);
       if (req.method !== "GET" && req.headers.origin !== base) return send(403, { error: "bad origin" });
       if (url.pathname === "/api/session/guest") return send(200, {}, { "Set-Cookie": `tsmb_session=s${st.sessions}; Path=/` });
-      if (url.pathname.startsWith("/api/") && !cookie.includes(`tsmb_session=s${st.sessions}`)) return send(401, { error: "unauthenticated" });
+      if (url.pathname === "/api/song/lyric/v1") return send(200, { yrc: { lyric: "[1400,1500](1400,1200,0)一\n[3100,900](3100,400,0)二" } });
+      const admin = cookie.includes("tsmb_session=boss");
+      if (url.pathname === "/api/session/login") { const x = JSON.parse(body); return x.username === "boss" && x.password === "geheim123" ? send(200, {}, { "Set-Cookie": "tsmb_session=boss; Path=/" }) : send(401, { error: "invalid credentials" }); }
+      if (url.pathname === "/api/session/logout") return send(200, {});
+      if (url.pathname === "/api/session/me") return admin ? send(200, { username: "boss", role: "admin", capabilities: [] }) : cookie.includes(`tsmb_session=s${st.sessions}`) ? send(200, { username: "游客", role: "guest", capabilities: [] }) : send(401, { error: "unauthenticated" });
+      if (url.pathname.startsWith("/api/") && !admin && !cookie.includes(`tsmb_session=s${st.sessions}`)) return send(401, { error: "unauthenticated" });
       const status = { id: BOT, name: "陶吉吉", connected: true, playing: true, paused: st.paused, currentSong: st.queue[st.at] ?? null, volume: 40, playMode: "loop", elapsed: st.elapsed, queueSize: st.queue.length };
       if (url.pathname === "/api/bot") return bots ? send(200, { bots: [{ ...status, id: "11111111-1111-1111-1111-111111111111", name: "别的", connected: true }, status] }) : send(404, { error: "no" });
       if (url.pathname === "/api/music/providers") return send(200, { enabled: ["netease", "youtube"], default: "netease" });
+      if (url.pathname === "/api/bot/settings") {
+        if (!admin) return send(403, { error: "forbidden" });
+        if (req.method === "POST") { const x = JSON.parse(body); Object.assign(st.rules, x.guestMode?.permissions); st.autoPause = x.autoPauseOnEmpty ?? st.autoPause; }
+        return send(200, { autoPauseOnEmpty: st.autoPause, guestMode: { enabled: true, bots: "all", permissions: st.rules } });
+      }
+      if (url.pathname.startsWith("/site/playlists")) {
+        const id = url.pathname.slice(16);
+        if (req.method === "GET") return send(200, { playlists: st.lists });
+        if (req.method === "DELETE") st.lists = st.lists.filter((x) => String(x.id) !== id);
+        else { const x = JSON.parse(body); st.lists = [...st.lists.filter((y) => y.name !== x.name), { id: st.next++, name: x.name, songs: x.songs }]; }
+        return send(200, { ok: true });
+      }
+      if (url.pathname.startsWith("/site/spotify/")) return send(200, { name: "Drive", songs: [{ id: "sp1", name: "歌 50", artist: "北窗", duration: 201, platform: "spotify" }, { id: "sp2", name: "哪也没有", artist: "无名", duration: 100, platform: "spotify" }] });
+      if (url.pathname.endsWith("/detail")) return send(200, { playlist: { name: "冬日循环" } });
+      if (url.pathname.startsWith("/api/music/playlist/")) return send(200, { songs: url.pathname.endsWith("404404") ? [] : Array.from({ length: 230 }, (_, i) => song(1000 + i)) });
       if (url.pathname === "/site/source") return send(200, { src: "youtube" });
       if (url.pathname === "/site/lyrics") return send(200, { lrc: "[00:01.50]一\n[00:03.00]二" });
       if (url.pathname === "/api/music/search") return send(200, { songs: Array.from({ length: 20 }, (_, i) => song(50 + i + Number(url.searchParams.get("offset")))) });
@@ -46,7 +68,8 @@ async function site(t, { door = true, bots = true } = {}) {
       if (what === "/queue") return send(200, { queue: st.queue, status });
       if (what === "/history") return send(200, { history: [song(9, { duration: 0 }), song(8), song(9)] });
       if (st.refuse) return send(200, { ok: false, message: st.refuse });
-      if (what === "/prev") return send(403, { error: "forbidden" });
+      if (what === "/profile") { if (req.method === "PUT") Object.assign(st.profile, JSON.parse(body)); return send(200, st.profile); }
+      if (what === "/clear") st.queue = [];
       if (what === "/add-song") st.queue.push(JSON.parse(body).song);
       if (req.method === "DELETE") st.queue.splice(Number(what.slice(7)) - 1, 1);
       if (what === "/pause") st.paused = true;
@@ -151,7 +174,7 @@ test("orders: a song goes back as it came, places are looked up by the song", as
   await s.order("remove", { key: "netease:3", index: 2 });
   assert.deepEqual(st.queue.map((x) => x.id), ["2", "50"]);
   await assert.rejects(s.order("remove", { key: "netease:3", index: 1 }), /队列已经变了/);
-  await assert.rejects(s.order("prev"), /不让访客/);
+  await assert.rejects(s.order("prev"), /前面没有歌/);
   await assert.rejects(s.order("constructor"), /没有这个操作/);
   st.refuse = "无法播放「歌 50」（区域/版权限制）";
   await assert.rejects(s.order("now", "netease:50"), /版权/);
@@ -232,4 +255,170 @@ test("sources, covers, places, and what is kept", (t) => {
   const again = new AppStore(file);
   again.load();
   assert.equal(again.data.songSite.cookies.site_auth, "z");
+});
+
+test("a session that is still good is kept, and prev and a place in the list also work for guests", async (t) => {
+  const { base, seen, bodies, st } = await site(t, { door: false });
+  st.queue = [song(1, { url: "u1" }), song(2, { url: "u2" }), song(3, { url: "u3" }), song(4, { url: "u4" })];
+  st.at = 1;
+  const s = open(t, base, { saved: { origin: base, cookies: { tsmb_session: "s1" }, bot: "" } });
+  s.watch(true);
+  await until(() => s.phase === "on" && s.user.role === "guest");
+  assert.ok(!seen.includes("POST /api/session/guest"), "the old one is still good");
+  const calls = () => seen.filter((x) => /^(POST|DELETE) \/api\/player/.test(x)).map((x) => x.replace(`/api/player/${BOT}`, ""));
+  await s.order("at", { key: "netease:4", index: 3 });
+  assert.deepEqual(calls(), ["POST /play-now-song", "DELETE /queue/5"], "after the one that plays comes the new one: the old one has moved by one");
+  assert.equal(JSON.parse(bodies.findLast((b) => b.includes("song"))).song.url, undefined);
+  await s.order("prev");
+  assert.deepEqual(calls().slice(2), ["POST /play-now-song", "DELETE /queue/1"]);
+});
+
+test("an account: its rights, what guests may do, and back to being a guest", async (t) => {
+  const { base, seen, st } = await site(t, { door: false });
+  const s = open(t, base);
+  s.watch(true);
+  await until(() => s.phase === "on");
+  await assert.rejects(s.signIn("boss", "falsch"), /不对/);
+  await assert.rejects(s.signIn("", ""), /都要填/);
+  await assert.rejects(s.rules(), /不让访客/);
+  assert.deepEqual((await s.signIn(" boss ", "geheim123")).user, { role: "admin", name: "boss", free: true });
+  assert.equal(s.saves.at(-1).cookies.tsmb_session, "boss");
+  assert.ok(!JSON.stringify([s.saves, s.state()]).includes("geheim123"));
+  await s.order("at", { key: "netease:3", index: 2 });
+  assert.ok(seen.some((x) => x.endsWith("/play-at")));
+  assert.deepEqual(await s.rules(), { guests: { addToQueue: true, removeClear: true }, pauseWhenEmpty: false, profile: { avatarEnabled: true } });
+  await s.setRule("guests", "removeClear", false);
+  await s.setRule("pauseWhenEmpty", "on", true);
+  await s.setRule("profile", "avatarEnabled", false);
+  assert.deepEqual([st.rules.removeClear, st.rules.addToQueue, st.autoPause, st.profile.avatarEnabled], [false, true, true, false]);
+  await assert.rejects(s.setRule("nie", "x", true), /没有这一项/);
+  await s.signOut();
+  assert.equal(s.user.role, "guest");
+});
+
+test("the lists of the site: read, changed, named anew", async (t) => {
+  const { base, st } = await site(t, { door: false });
+  const s = open(t, base);
+  s.watch(true);
+  await until(() => s.phase === "on");
+  const { lists } = await s.lists();
+  assert.deepEqual(lists.map(({ id, name, count }) => [id, name, count]), [["7", "冬", 2], ["8", "空", 0]]);
+  const { songs } = await s.list({ id: "7" });
+  assert.deepEqual(songs.map((x) => x.key), ["netease:1", "netease:2"]);
+  await s.search({ query: "雪", source: "netease" });
+  assert.deepEqual(await s.addToList({ id: "7", name: "冬" }, "netease:50"), { name: "冬", already: false });
+  assert.deepEqual(await s.addToList({ id: "7", name: "冬" }, "netease:50"), { name: "冬", already: true });
+  const of = (name) => st.lists.find((x) => x.name === name)?.songs.map((x) => x.id);
+  assert.deepEqual(of("冬"), ["1", "2", "50"]);
+  assert.equal(st.lists.find((x) => x.name === "冬").songs[0].secret, undefined);
+  await s.takeFromList({ id: "7", name: "冬" }, "netease:2", 0); // somebody else has moved it: by the song, not by its place
+  assert.deepEqual(of("冬"), ["1", "50"]);
+  await assert.rejects(s.renameList({ id: "7", name: "冬" }, "空"), /已经有/);
+  await s.renameList({ id: "7", name: "冬" }, "冬夜");
+  assert.deepEqual(st.lists.map((x) => x.name).sort(), ["冬夜", "空"].sort());
+  await s.removeList({ id: "8", name: "空" });
+  assert.deepEqual(st.lists.map((x) => x.name), ["冬夜"]);
+  await assert.rejects(s.list({ id: "nie" }), /已经没有/);
+});
+
+test("a list from elsewhere: looked at, put into the queue, kept as several", async (t) => {
+  const { base, seen, st } = await site(t, { door: false });
+  const s = open(t, base);
+  s.watch(true);
+  await until(() => s.phase === "on");
+  const found = await s.peek({ link: "分享歌单: 冬日 https://music.163.com/#/playlist?id=230230&userid=1 (来自@网易云音乐)" });
+  assert.deepEqual([found.name, found.from, found.foreign, found.songs.length], ["冬日循环", "网易云", false, 230]);
+  assert.ok(seen.includes("GET /api/music/playlist/230230?platform=netease"));
+  const keys = found.songs.map((x) => x.key);
+  assert.deepEqual(await s.saveAll({ keys, name: "冬日" }), { exists: false });
+  await until(() => s.finished?.words.includes("分成 2 张"));
+  assert.deepEqual(st.lists.filter((x) => x.name.startsWith("冬日")).map((x) => [x.name, x.songs.length]), [["冬日 1", 200], ["冬日 2", 30]]);
+  assert.deepEqual(await s.saveAll({ keys, name: "冬日" }), { exists: true });
+  s.addAll({ keys: keys.slice(0, 3), name: "冬日" });
+  assert.throws(() => s.addAll({ keys, name: "冬日" }), /还没做完/);
+  await until(() => !s.job && s.finished.words === "加了 3 首");
+  assert.deepEqual(st.queue.slice(-3).map((x) => [x.id, x.orderedBy.n]), [["1000", "小雪"], ["1001", "小雪"], ["1002", "小雪"]]);
+  s.addAll({ keys, name: "冬日", instead: true });
+  await until(() => s.job?.done >= 2);
+  s.stopWork();
+  await until(() => !s.job);
+  assert.ok(st.queue.length < 30 && st.queue[0].id === "1000", "stopped, and the old ones are gone");
+  // Spotify: the same songs where the bot can play from.
+  const other = await s.peek({ link: "https://open.spotify.com/intl-de/playlist/37i9dQZF1DX4sWSpwq3LiO?si=1" });
+  assert.equal(other.foreign, true);
+  assert.deepEqual(await s.saveAll({ keys: other.songs.map((x) => x.key), name: "Drive" }), { exists: false });
+  await until(() => s.finished.words.startsWith("存好了 1 首"));
+  assert.match(s.finished.words, /1 首没找到/);
+  assert.deepEqual(st.lists.find((x) => x.name === "Drive").songs.map((x) => `${x.platform}:${x.id}`), ["netease:50"]);
+  await assert.rejects(s.peek({ link: "https://example.com/x" }), /认不出/);
+  await assert.rejects(s.peek({ link: "music.163.com/playlist?id=404404" }), /空的/);
+});
+
+test("links as people copy them", async () => {
+  const of = (link) => { const x = readLink(link); return x && `${x.platform} ${x.kind} ${x.id}`; };
+  assert.equal(of("https://music.163.com/playlist/123456/99/?userid=1"), "netease playlist 123456");
+  assert.equal(of("https://y.music.163.com/m/playlist?app_version=8&id=777777&dlt=1"), "netease playlist 777777");
+  assert.equal(of("https://music.163.com/#/album?id=3200"), "netease album 3200");
+  assert.equal(of("https://y.qq.com/n/ryqq/playlist/8052190267"), "qq playlist 8052190267");
+  assert.equal(of("https://i.y.qq.com/n2/m/share/details/taoge.html?hosteuin=x&id=8052190267"), "qq playlist 8052190267");
+  assert.equal(of("https://www.youtube.com/watch?v=abc&list=PLabcdefghij_-1"), "youtube playlist PLabcdefghij_-1");
+  assert.equal(of("spotify:playlist:37i9dQZF1DX4sWSpwq3LiO"), "spotify playlist 37i9dQZF1DX4sWSpwq3LiO");
+  assert.equal(of("14343682292"), "netease playlist 14343682292");
+  for (const no of ["", "你好", "https://example.com/playlist?id=123456", "1234"]) assert.equal(of(no), null, no);
+  // Short ones lead on; and nowhere but to where they should.
+  const asked = [];
+  const answers = { "https://163cn.tv/abc": "https://y.music.163.com/m/playlist?id=555555", "https://c6.y.qq.com/base/fcgi-bin/u?__=x": "http://192.168.1.1/" };
+  const fetcher = async (url) => { asked.push(url); return { headers: new Headers(answers[url] ? { location: answers[url] } : {}), text: async () => "" }; };
+  assert.deepEqual(await followLink("看看 http://163cn.tv/abc（来自网易云）", fetcher), { platform: "netease", kind: "playlist", id: "555555" });
+  assert.equal(await followLink("https://c6.y.qq.com/base/fcgi-bin/u?__=x", fetcher), null);
+  assert.deepEqual(asked, ["https://163cn.tv/abc", "https://c6.y.qq.com/base/fcgi-bin/u?__=x"]);
+});
+
+test("the same song at another place", () => {
+  const at = (name, artist, duration, id = name) => ({ id, name, artist, duration });
+  const wanted = at("初雪 (feat. 远山)", "北窗, 远山", 200);
+  assert.equal(sameSong(wanted, [at("初雪", "别人", 260), at("初雪（Live）", "北窗", 281), at("初雪", "北窗 / 远山", 201, "it")]).id, "it");
+  assert.equal(sameSong(wanted, [at("初雪", "别人", 201, "same length")]).id, "same length");
+  assert.equal(sameSong(wanted, [at("初雪", "别人", 240), at("雪", "北窗", 200)]), null);
+  assert.equal(sameSong(at("Cold Water", "Northern Lights", 0), [at("cold water!", "northern lights", 0, "it")]).id, "it");
+});
+
+const TIMED = '{"t":0,"c":[{"tx":"x"}]}\n[1400,1500](1400,300,0)第(1700,1200,0)一\n[3100,900](3100,400,0)Hello (3500,500,0)you (oh)';
+test("word by word: read, put to the lines, or left alone", () => {
+  const timed = readWords(TIMED);
+  assert.deepEqual(timed.map((x) => x.words), [[[1.4, 0.3, "第"], [1.7, 1.2, "一"]], [[3.1, 0.4, "Hello "], [3.5, 0.5, "you (oh)"]]]);
+  const lines = [{ time: 1.5, text: "第一", translation: "first" }, { time: 3, text: "hello you, oh", translation: "" }];
+  const same = addWords(lines, timed);
+  assert.deepEqual([same[0].time, same[0].translation, same[1].words.length], [1.4, "first", 2]);
+  // The same recording from elsewhere, five seconds later: all of it moves.
+  const later = addWords(lines.map((x) => ({ ...x, time: x.time + 5 })), timed, false);
+  assert.ok(Math.abs(later[0].words[1][0] - 6.7) < 0.2);
+  // Another recording: the lines do not keep their distance.
+  assert.equal(addWords([{ ...lines[0], time: 4 }, { ...lines[1], time: 12 }], timed, false), null);
+  assert.equal(addWords([{ time: 1, text: "别的歌" }, { time: 2, text: "不一样" }], timed), null);
+  assert.equal(addWords(lines, readWords("")), null);
+  assert.equal(addWords([], timed)[1].text, "Hello you (oh)");
+  assert.deepEqual(readWords(null), []);
+});
+
+test("the words of a song, also of one from elsewhere", async (t) => {
+  const { base, seen } = await site(t, { door: false });
+  const s = open(t, base);
+  s.wordsFrom = base;
+  s.watch(true);
+  await until(() => s.phase === "on");
+  const lines = await s.words("netease:2");
+  assert.deepEqual([lines[0].text, lines[0].words[0]], ["一", [1.4, 1.2, "一"]]);
+  assert.ok(seen.some((x) => x.startsWith("GET /api/song/lyric/v1?id=2&")));
+  assert.equal(await s.words("netease:nie"), null);
+});
+
+test("the flake comes down when a word begins", () => {
+  const times = [1, 1.2, 3, 10];
+  const at = (seconds) => { const x = hop(times, seconds); return [x.from, x.to, Math.round(x.p * 100) / 100]; };
+  assert.deepEqual([at(0), hop(times, 0).waiting], [[0, 0, 0], true]);
+  assert.deepEqual([at(1), at(1.1), at(1.2)], [[0, 0, 0], [0, 1, 0.5], [1, 1, 0]]);
+  assert.deepEqual([at(2.5), at(2.79), at(3)], [[1, 1, 0], [1, 2, 0.5], [2, 2, 0]]);
+  assert.deepEqual([at(5), at(99)], [[2, 2, 0], [3, 3, 0]]);
+  assert.ok(Math.abs(hop(times, 5).rest - 2) < 1e-9);
 });

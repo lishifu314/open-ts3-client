@@ -32,3 +32,22 @@ export function around(player) {
   const at = player?.index ?? -1;
   return { before: at > 0 ? all.slice(0, at) : [], after: all.slice(at + 1) };
 }
+
+const HOP_S = 0.42;
+/**
+ * Where the flake is that hops from word to word: it comes down exactly when a
+ * word begins. `times`: when each begins, in order.
+ * -> { from, to, p } with p from 0 to 1 on the way, or p 0 while it waits on `from`; `rest`: for how long it has.
+ */
+export function hop(times, seconds) {
+  let low = 0;
+  let high = times.length;
+  while (low < high) { const middle = (low + high) >> 1; if (times[middle] <= seconds) low = middle + 1; else high = middle; }
+  const from = low - 1;
+  const next = times[low];
+  if (from < 0) return { from: 0, to: 0, p: 0, rest: 0, waiting: true };
+  if (next === undefined) return { from, to: from, p: 0, rest: seconds - times[from] };
+  const length = Math.min(HOP_S, next - times[from]);
+  const p = length > 0 ? (seconds - (next - length)) / length : 0;
+  return p > 0 ? { from, to: low, p, rest: 0, length } : { from, to: from, p: 0, rest: seconds - times[from] };
+}

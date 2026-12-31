@@ -1,18 +1,21 @@
 // Our own page for song requests: what plays, the list, searching, lyrics.
 // Everything comes through src/gui/song-site.mjs; the site's own page is the
 // other choice, see music-host.js.
-import { S, act, changed, forget, h, ic, iconButton, setVoice } from "./core.js";
-import { ask, fail, hint, openMenu, segmented, slider, toast } from "./overlay.js";
-import { around, lateBy, lineAt, minutes, placeOf } from "./song-time.js";
+import { S, act, changed, forget, h, ic, setVoice } from "./core.js";
+import { iceButton, playButton } from "./crystals.js";
+import { ask, fail, hint, line, openMenu, slider, toast, toggle } from "./overlay.js";
+import { openAccount, roleName } from "./song-account.js";
+import { openImport, openLists, putAway } from "./song-lists.js";
+import { addButton, at, cover, order, row, takeItems, under } from "./song-rows.js";
+import { around, lateBy, minutes, placeOf } from "./song-time.js";
+import { chooseLyrics, lyricsChoice, lyricsPane } from "./song-words.js";
 
 const $ = (id) => document.getElementById(id);
 const TICK_MS = 250;
 const WATCH_MS = 15_000; // the other side forgets us after 40 seconds
 const TYPING_MS = 650;
-const HANDS_OFF_MS = 4000; // after scrolling by hand the lyrics stay where they are for so long
 
 export const isOwn = () => Boolean(S.state?.settings.musicUrl) && S.state.settings.musicPage === "own";
-const order = (what, value) => act("song-order", { what, value });
 /** Two taps on "next" would skip two songs for everybody. */
 async function press(button, run) {
   button.disabled = true;
@@ -21,19 +24,9 @@ async function press(button, run) {
 
 const local = {
   searching: false, query: "", source: "", // what is typed
-  found: { key: "", songs: [], more: false, phase: "" }, // "" | "loading" | "more" | "ready" | "failed"
-  history: null, added: new Set(), words: false, before: false, borrowed: "",
+  found: { key: "", songs: [], lists: [], more: false, phase: "" }, // "" | "loading" | "more" | "ready" | "failed"
+  history: null, words: false, before: false, borrowed: "", finished: null,
 };
-
-function cover(song, cls = "") {
-  const node = h("span", { class: `cover ${cls}` }, ic("music-notes:fill", 20));
-  if (!song?.cover) return node;
-  const img = h("img", { src: `/api/song-cover?key=${song.cover}`, alt: "", loading: "lazy", draggable: "false" });
-  img.addEventListener("error", () => img.remove());
-  node.append(img);
-  return node;
-}
-const under = (song) => [song.artist || "未知歌手", song.album].filter(Boolean).join("，");
 
 /* ---------------- looking at it ---------------- */
 
@@ -78,9 +71,17 @@ function follow(song) {
       lyrics.phase = "failed";
     }
     now?.words();
-    tick();
+    if (lyrics.phase === "ready") byWord(song);
   };
   load(true);
+}
+
+/** Then, when somebody has written it down, the time of every word. */
+async function byWord(song) {
+  const { lines } = await act("song-words", { key: song.key }).catch(() => ({ lines: null }));
+  if (!lines || lyrics.key !== song.key) return;
+  lyrics.lines = lines;
+  now?.words();
 }
 
 /* ---------------- what plays ---------------- */
@@ -90,62 +91,50 @@ let now = null; // the moving parts of the player
 
 function buildNow() {
   let player = S.state.songs.player;
-  let touchedAt = 0;
   let dragging = false;
-  let active = -2;
 
   const glow = h("div", { class: "song-glow", "aria-hidden": "true" });
-  const picture = h("button", { class: "song-cover", "aria-label": "看歌词", onclick: () => turn(true) });
-  const pane = h("div", { class: "song-words", onclick: (e) => { if (!e.target.closest(".word-go, .word")) turn(false); } });
-  for (const type of ["touchmove", "wheel", "pointerdown"]) pane.addEventListener(type, () => { touchedAt = Date.now(); }, { passive: true });
+  const picture = h("button", { class: "song-cover", "aria-label": "只看歌词", onclick: () => turn(!local.words) });
+  const pane = lyricsPane({ now: () => placeOf(player) - lateBy(S.state), open: () => turn(true), jump: (time) => order("seek", time).catch(fail) });
   const name = h("h3");
   const artist = h("p");
-  const sung = h("button", { class: "song-sung", "aria-label": "看歌词", onclick: () => turn(!local.words) });
   const passed = h("span");
   const all = h("span");
   const seek = slider({ max: 1000, value: 0, label: "放到哪里，所有人一起跳", oninput: (v) => { dragging = true; passed.textContent = minutes((v / 1000) * player.duration); }, onchange: (v) => { dragging = false; seek.input.blur(); order("seek", (v / 1000) * player.duration).catch(fail); } });
-  const mode = h("button", { class: "round flat", onclick: (e) => {
+  seek.classList.add("ice");
+  const mode = iceButton("播放顺序", "loop", (e) => {
     const r = e.currentTarget.getBoundingClientRect();
     openMenu(Object.entries(MODES).map(([key, [icon, text]]) => ({ icon, text, checked: player.mode === key, run: () => order("mode", key).catch(fail) })), { x: r.left, y: r.top - 210 });
-  } });
-  const play = h("button", { class: "round primary song-play", onclick: (e) => press(e.currentTarget, () => order("play", !player.playing)) });
-  const loud = iconButton("speaker-high", "机器人的音量，对所有人", (e) => {
+  });
+  const play = playButton((e) => press(e.currentTarget, () => order("play", !player.playing)));
+  const loud = iceButton("机器人的音量，对所有人", "loud", (e) => {
     const r = e.currentTarget.getBoundingClientRect();
     const shown = h("output", {}, `${player.volume}`);
     const knob = slider({ value: player.volume, label: "机器人的音量", oninput: (v) => { shown.textContent = v; }, onchange: (v) => order("volume", v).catch(fail) });
+    knob.classList.add("ice");
     openMenu([h("div", { class: "song-loud" }, ic("speaker-high", 20), knob, shown)], { x: r.right - 260, y: r.top - 70 });
-  }, { class: "flat", size: 22 });
-  const node = h("section", { class: "song-now", "aria-label": "正在放" }, glow, h("div", { class: "song-stage" }, picture, pane, iconButton("x:bold", "看封面", () => turn(false), { class: "flat song-back", size: 16 })), h("div", { class: "song-names" }, name, artist), sung,
+  });
+  const node = h("section", { class: "song-now", "aria-label": "正在放" }, glow, picture, h("div", { class: "song-names" }, name, artist), pane.node,
     h("div", { class: "song-time" }, passed, seek, all),
-    h("div", { class: "song-buttons" }, mode, iconButton("skip-back:fill", "上一首", (e) => press(e.currentTarget, () => order("prev")), { class: "flat", size: 25 }), play,
-      iconButton("skip-forward:fill", "下一首", (e) => press(e.currentTarget, () => order("next")), { class: "flat", size: 25 }), loud));
+    h("div", { class: "song-buttons" }, mode, iceButton("上一首", "prev", (e) => press(e.currentTarget, () => order("prev")), 30), play, iceButton("下一首", "next", (e) => press(e.currentTarget, () => order("next")), 30), loud));
 
+  /** The cover makes room for the lyrics, or comes back. */
   function turn(on) {
+    if (local.words === on) return;
+    const from = picture.getBoundingClientRect();
     local.words = on;
     node.classList.toggle("reading", on);
-    if (on) { touchedAt = 0; words(); }
-    tick();
-  }
-
-  function words() {
-    active = -2;
-    if (!local.words) return;
-    if (!lyrics.lines.length) return void pane.replaceChildren(h("p", { class: "song-none" }, { loading: "正在找歌词…", failed: "歌词没取到", "": "" }[lyrics.phase] ?? "这首没有歌词"));
-    pane.replaceChildren(...lyrics.lines.map((line) => {
-      const word = h("div", { class: "word" }, h("span", {}, line.text || "…"), line.translation ? h("small", {}, line.translation) : null);
-      // Everybody jumps along: so not by a stray touch, but by a button that comes with it.
-      word.addEventListener("click", () => {
-        const had = word.querySelector(".word-go");
-        for (const old of pane.querySelectorAll(".word-go")) old.remove();
-        if (!had) word.append(h("button", { class: "pill word-go", onclick: (e) => { e.stopPropagation(); e.currentTarget.remove(); touchedAt = 0; order("seek", line.time).catch(fail); } }, ic("play:fill", 14), `从 ${minutes(line.time)} 放`));
-      });
-      return word;
-    }));
+    picture.setAttribute("aria-label", on ? "看封面" : "只看歌词");
+    const to = picture.getBoundingClientRect();
+    if (from.width && to.width) picture.animate([{ transformOrigin: "0 0", transform: `translate(${from.left - to.left}px, ${from.top - to.top}px) scale(${from.width / to.width})` }, { transformOrigin: "0 0", transform: "none" }], { duration: 280, easing: "cubic-bezier(.2, .8, .2, 1)" });
+    if (from.width !== to.width) pane.node.animate([{ opacity: 0 }, { opacity: 1 }], { duration: 280 });
+    pane.follow();
   }
 
   node.classList.toggle("reading", local.words);
   return {
-    node, words,
+    node, turn, pane,
+    words() { pane.show(lyrics.lines, lyrics.phase); },
     update() {
       player = S.state.songs.player;
       const { song } = player;
@@ -154,34 +143,24 @@ function buildNow() {
         glow.style.backgroundImage = song?.cover ? `url("/api/song-cover?key=${song.cover}")` : "";
         name.textContent = song?.name ?? (player.connected ? "没有在放歌" : "机器人不在线");
         artist.textContent = song ? [under(song), song.by && `${song.by} 点的`, song.from].filter(Boolean).join("，") : player.connected ? "搜一首，加进来就放" : "等它连上服务器";
-        if (!song && local.words) turn(false);
+        if (!song) turn(false);
+        node.classList.toggle("silent", !song);
         seek.input.disabled = !player.duration;
-        words();
+        pane.show(lyrics.lines, lyrics.phase);
       }
-      if (changed("songButtons", [player.playing, player.mode])) {
-        play.replaceChildren(ic(player.playing ? "pause:fill" : "play:fill", 29));
-        play.setAttribute("aria-label", player.playing ? "暂停，所有人一起停" : "接着放");
-        const [icon, text] = MODES[player.mode];
-        mode.replaceChildren(ic(icon, 22));
-        mode.setAttribute("aria-label", `${text}，点一下换`);
+      if (changed("songButtons", [player.playing, player.mode, player.volume])) {
+        play.show(player.playing);
+        mode.show(player.mode);
+        mode.setAttribute("aria-label", `${MODES[player.mode][1]}，点一下换`);
+        loud.show(player.volume === 0 ? "mute" : player.volume < 40 ? "quiet" : "loud");
       }
     },
-    move() {
+    move(running) {
       const place = player.song ? placeOf(player) : 0;
       if (!dragging) { passed.textContent = minutes(place); seek.set(player.duration ? (place / player.duration) * 1000 : 0); }
       all.textContent = player.duration ? minutes(player.duration) : "";
-      const at = lineAt(lyrics.lines, place - lateBy(S.state));
-      const line = lyrics.lines[at]?.text ?? "";
-      if (sung.textContent !== line) sung.textContent = line;
-      if (!local.words || !lyrics.lines.length || at === active) return;
-      const first = active === -2;
-      const lines = pane.querySelectorAll(".word");
-      lines[active]?.classList.remove("now");
-      lines[at]?.classList.add("now");
-      active = at;
-      if (Date.now() - touchedAt < HANDS_OFF_MS) return;
-      const target = lines[Math.max(0, at)];
-      if (target) pane.scrollTo({ top: target.offsetTop - pane.clientHeight / 2 + target.offsetHeight / 2, behavior: first ? "instant" : "smooth" });
+      play.turn(running);
+      pane.run(running);
     },
   };
 }
@@ -192,21 +171,16 @@ function tick() {
   clearTimeout(timer);
   const player = S.state?.songs?.player;
   if (!now || !player || !isOwn()) return;
-  now.move();
-  if (player.playing && !document.hidden && S.local.page === "music") timer = setTimeout(tick, TICK_MS);
+  const running = player.playing && !document.hidden && S.local.page === "music" && !local.searching;
+  now.move(running);
+  if (running) timer = setTimeout(tick, TICK_MS);
 }
 
 /* ---------------- the list ---------------- */
 
-function row(song, { side = null, run, cls = "" }) {
-  return h("div", { class: `song-row ${cls}` },
-    h("button", { class: "song-open", onclick: run }, cover(song), h("span", { class: "line-text" }, h("b", {}, song.name), h("small", {}, [under(song), song.by && `${song.by} 点的`].filter(Boolean).join("，"))), song.duration ? h("time", {}, minutes(song.duration)) : null), side);
-}
-
-const at = (e) => { const r = e.currentTarget.getBoundingClientRect(); return { x: Math.min(e.clientX || r.left + 80, innerWidth - 230), y: Math.min((e.clientY || r.bottom) + 6, innerHeight - 190) }; };
-
 const queueRow = ([song, index]) => row(song, { run: (e) => openMenu([
   { icon: "play:fill", text: "现在就放这首", run: () => order("at", { index, key: song.key }).catch(fail) },
+  { icon: "playlist", text: "放进歌单…", run: () => putAway(song) },
   { icon: "trash", text: "从队列里去掉", danger: true, run: () => order("remove", { index, key: song.key }).catch(fail) },
 ], at(e)) });
 
@@ -253,17 +227,18 @@ async function find(more = false) {
   const source = local.source || S.state.songs.source;
   const key = `${source} ${query}`;
   const { found } = local;
-  if (!query) { asked += 1; Object.assign(found, { key: "", songs: [], more: false, phase: "" }); return void draw(); }
+  if (!query) { asked += 1; Object.assign(found, { key: "", songs: [], lists: [], more: false, phase: "" }); return void draw(); }
+  if (LINK.test(query)) return void draw();
   if (more ? found.phase !== "ready" || !found.more : found.key === key && found.phase !== "failed") return;
   const mine = ++asked;
-  if (more) found.phase = "more"; else Object.assign(found, { key, songs: [], more: false, phase: "loading" });
+  if (more) found.phase = "more"; else Object.assign(found, { key, songs: [], lists: [], more: false, phase: "loading" });
   draw();
   try {
     const answer = await act("song-search", { query, source, offset: more ? found.songs.length : 0 });
     if (mine !== asked) return;
     const known = new Set(found.songs.map((s) => s.key));
     const fresh = answer.songs.filter((s) => !known.has(s.key) && known.add(s.key));
-    Object.assign(found, { songs: [...found.songs, ...fresh], more: answer.more && fresh.length > 0, phase: "ready" });
+    Object.assign(found, { songs: [...found.songs, ...fresh], lists: more ? found.lists : answer.lists ?? [], more: answer.more && fresh.length > 0, phase: "ready" });
   } catch (error) {
     if (mine !== asked) return;
     Object.assign(found, more ? { phase: "ready", more: false } : { phase: "failed", why: error.message });
@@ -271,36 +246,27 @@ async function find(more = false) {
   draw();
 }
 
-async function take(song, what, button = null) {
-  const words = { add: "加进队列了", after: "排在下一首了", now: "马上放" };
-  if (button) button.disabled = true;
-  try {
-    await order(what, song.key);
-    local.added.add(song.key);
-    if (button) button.replaceChildren(ic("check:bold", 18)); else toast(`${words[what]}：${song.name}`, { icon: "music-notes:fill" });
-  } catch (error) { fail(error); if (button) button.disabled = false; }
-}
+const foundRow = (song) => row(song, { side: addButton(song), run: (e) => openMenu([...takeItems(song), { icon: "playlist", text: "放进歌单…", run: () => putAway(song) }], at(e)) });
 
-const foundRow = (song) => row(song, {
-  run: (e) => openMenu([
-    { icon: "queue", text: "加进队列", run: () => take(song, "add") },
-    { icon: "skip-forward:fill", text: "下一首放", run: () => take(song, "after") },
-    { icon: "play:fill", text: "马上放", run: () => take(song, "now") },
-  ], at(e)),
-  side: h("button", { class: "round song-add", "aria-label": `把 ${song.name} 加进队列`, onclick: (e) => take(song, "add", e.currentTarget) }, ic(local.added.has(song.key) ? "check:bold" : "plus:bold", 18)),
-});
+/** Lists of the place that was searched. */
+const foundLists = (lists) => h("div", { class: "found-lists" }, lists.map((list) => h("button", { onclick: () => openImport({ found: list }) }, cover(list, "large"), h("b", {}, list.name), h("small", {}, list.count ? `${list.count} 首` : "歌单"))));
+const LINK = /https?:\/\/|^spotify:/i;
 
 function drawFound(host) {
   const { found } = local;
-  if (!changed("songFound", [found.key, found.songs.length, found.phase, found.more, Boolean(local.history), local.query.trim() === ""])) return;
+  if (!changed("songFound", [found.key, found.songs.length, found.phase, found.more, Boolean(local.history), local.query.trim() === "", LINK.test(local.query)])) return;
   const blank = !local.query.trim();
   const same = host.dataset.key === found.key && !blank;
   const top = same ? host.scrollTop : 0;
   host.dataset.key = found.key;
-  host.replaceChildren(...(blank ? [
+  host.replaceChildren(...(LINK.test(local.query) ? [
+    h("div", { class: "card song-empty" }, ic("link", 30), h("p", {}, "这是一条链接"), h("button", { class: "pill primary", onclick: () => openImport({ link: local.query }) }, ic("download-simple", 18), "当成歌单导入")),
+  ] : blank ? [
+    h("button", { class: "soft-btn song-before", onclick: () => openImport() }, ic("download-simple", 17), "用链接导入歌单"),
     h("h3", { class: "label" }, "最近放过"),
     local.history?.length ? h("div", { class: "card songs" }, local.history.map(foundRow)) : h("p", { class: "empty" }, local.history ? "还没放过歌" : "正在看…"),
   ] : [
+    found.lists.length ? foundLists(found.lists) : null,
     found.songs.length ? h("div", { class: "card songs" }, found.songs.map(foundRow)) : null,
     found.phase === "loading" ? h("p", { class: "empty" }, "正在搜…") : found.phase === "failed" ? h("p", { class: "empty" }, found.why) : found.phase === "ready" && !found.songs.length ? h("p", { class: "empty" }, "没有搜到，换个来源试试") : null,
     found.phase === "more" || found.more ? h("p", { class: "empty small" }, "再往下还有") : null,
@@ -326,12 +292,25 @@ function build() {
   input.addEventListener("compositionend", () => input.dispatchEvent(new InputEvent("input")));
   const leave = h("button", { class: "text-btn song-leave", onclick: () => search(false) }, "取消");
   const sources = h("div", { class: "song-sources", role: "radiogroup", "aria-label": "从哪里搜" });
+  const job = h("div", { class: "song-job glass", role: "status", hidden: true });
   const list = h("div", { class: "song-list scroll" });
   list.addEventListener("scroll", () => { if (local.searching && list.scrollTop + list.clientHeight > list.scrollHeight - 500) find(true); }, { passive: true });
-  const main = h("div", { class: "song-main" }, h("div", { class: "song-top" }, h("label", { class: "search" }, ic("magnifying-glass", 19), input), leave), sources, list);
+  const main = h("div", { class: "song-main" }, job, h("div", { class: "song-top" }, h("label", { class: "search" }, ic("magnifying-glass", 19), input), leave), sources, list);
   const gate = h("div", { class: "song-gate" });
-  page = { input, sources, list, main, gate };
+  page = { input, sources, job, list, main, gate };
   $("songPage").append(main, gate);
+}
+
+/** Something with many songs: how far it is. And what became of it. */
+function drawJob() {
+  const { job, finished } = S.state.songs;
+  if (changed("songJob", job)) {
+    page.job.hidden = !job;
+    if (job) page.job.replaceChildren(h("div", { class: "line-text" }, h("b", {}, `${job.what}：${job.name}`), h("small", {}, `${job.done} / ${job.total} 首${job.missed.length ? `，${job.missed.length} 首没找到` : ""}`)), h("button", { class: "text-btn", onclick: () => act("songs-stop").catch(fail) }, "停"), h("i", { vars: { "--n": job.total ? job.done / job.total : 0 } }));
+  }
+  const at = finished?.at ?? 0;
+  if (local.finished !== null && at > local.finished) toast(finished.words, finished.failed ? { icon: "warning-circle:fill" } : { icon: "music-notes:fill" });
+  local.finished = at;
 }
 
 /** Before it plays: the password, which bot, or what is wrong. */
@@ -371,6 +350,7 @@ function draw() {
   $("songPage").dataset.trouble = songs.phase === "error" ? songs.message : "";
   follow(songs.player.song);
   now.update();
+  drawJob();
   if (changed("songSources", [songs.sources, local.source || songs.source])) {
     const chosen = local.source || songs.source;
     page.sources.replaceChildren(...songs.sources.map((s) => h("button", { role: "radio", "aria-checked": String(s.id === chosen), onclick: () => { local.source = s.id; draw(); find(); } }, s.name)));
@@ -380,30 +360,47 @@ function draw() {
   tick();
 }
 
-let kind = null;
+let ready = false;
 /** Called with every change of the state. */
 export function renderSongs() {
   const own = isOwn();
-  if (!kind) {
-    kind = segmented([{ value: "own", text: "原生" }, { value: "site", text: "网站" }], own ? "own" : "site", choose, "用哪一种点歌页面");
-    $("musicKind").append(kind);
+  if (!ready) {
+    ready = true;
     document.addEventListener("visibilitychange", () => { if (S.state) { watch(); draw(); } });
   }
-  kind.set(own ? "own" : "site");
   $("songPage").hidden = !own;
   $("musicSlot").hidden = own;
+  $("songLists").hidden = !own || !S.state.songs.player || ["password", "bot"].includes(S.state.songs.phase);
   if (own && !page) build();
   watch();
   if (own && S.state.songs.phase === "password") borrow();
-  if (own) draw(); else clearTimeout(timer);
+  if (own) draw(); else { clearTimeout(timer); now?.move(false); }
 }
+
+/** How the lyrics are shown: a little earlier or later, and with or without the flake. */
+function openLyricsMenu(x, y) {
+  const said = (v) => (v ? `${v > 0 ? "早" : "晚"} ${Math.abs(v).toFixed(1)} 秒` : "正好");
+  const shown = h("output", {}, said(lyricsChoice().shift));
+  const knob = slider({ min: -20, max: 20, value: lyricsChoice().shift * 10, mark: 0, label: "歌词早一点还是晚一点", oninput: (v) => { shown.textContent = said(v / 10); chooseLyrics({ shift: v / 10 }); now?.pane.step(); } });
+  openMenu([h("div", { class: "lyrics-menu" }, h("div", { class: "spread" }, h("b", {}, "歌词快慢"), shown), knob, line({ text: "小雪花跟着唱", right: toggle(lyricsChoice().flake, "小雪花跟着唱", (flake) => { chooseLyrics({ flake }); now?.pane.step(); }) }))], { x, y });
+}
+
+export { openLists };
 
 /** The button at the right of the head. */
 export function openSongMenu(e) {
   const r = e.currentTarget.getBoundingClientRect();
+  const where = { x: r.right - 210, y: r.bottom + 8 };
+  if (!isOwn()) return void openMenu([{ icon: "music-notes", text: "换成软件自己的点歌页", run: () => choose("own") }], where);
+  const { phase, player, user } = S.state.songs;
+  const inside = Boolean(player) && !["password", "off", "bot"].includes(phase);
   openMenu([
+    inside && player.song ? { icon: "playlist", text: "把这首放进歌单…", run: () => putAway(player.song) } : null,
+    inside ? { icon: "microphone-stage", text: "歌词快慢和小雪花", run: () => openLyricsMenu(r.right - 270, r.bottom + 8) } : null,
+    inside ? { icon: "user-gear", text: "点歌站账号", hint: roleName(user), run: openAccount } : null,
     { icon: "arrow-clockwise", text: "刷新", run: () => { act("songs-watch", { on: false }).then(() => act("songs-watch", { on: true })).catch(fail); } },
-    S.state.songs.player?.queue.length ? { icon: "trash", text: "清空队列", danger: true, run: clear } : null,
-    ["password", "off"].includes(S.state.songs.phase) ? null : { icon: "sign-out", text: "退出点歌站", run: () => act("songs-logout").catch(fail) },
-  ].filter(Boolean), { x: r.right - 190, y: r.bottom + 8 });
+    { icon: "globe", text: "换成网站的页面", run: () => choose("site") },
+    inside && player.queue.length ? { icon: "trash", text: "清空队列", danger: true, run: clear } : null,
+    ["password", "off"].includes(phase) ? null : { icon: "sign-out", text: "退出点歌站", run: () => act("songs-logout").catch(fail) },
+  ].filter(Boolean), where);
 }

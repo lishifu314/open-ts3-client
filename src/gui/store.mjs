@@ -60,7 +60,7 @@ export const DEFAULT_APP_SETTINGS = Object.freeze({
   browserInputDeviceId: "",
   browserOutputDeviceId: "",
   musicUrl: DEFAULT_MUSIC_URL,
-  musicPage: "site", // the 点歌 page: the "site" itself, or our "own" page for it
+  musicPage: "own", // the 点歌 page: our "own", or the "site" itself
   transmitMode: "voice",
   saveChats: true,
   pttKey: "",
@@ -247,7 +247,7 @@ export function normalizeAppSettings(input = {}) {
       .filter(([id, key]) => /^(built-in|mine|server)\/[^/\\]{1,200}$/.test(id) && typeof key === "string" && key).slice(0, 60).map(([id, key]) => [id, key.slice(0, 60)])),
     stickerMotion: ["once", "off"].includes(raw.stickerMotion) ? raw.stickerMotion : defaults.stickerMotion,
     steady: bool(raw.steady, defaults.steady),
-    musicPage: raw.musicPage === "own" ? "own" : defaults.musicPage,
+    musicPage: raw.musicPage === "site" ? "site" : defaults.musicPage,
     voiceStrip: raw.voiceStrip === "channels" ? "channels" : defaults.voiceStrip,
     updates: bool(raw.updates, defaults.updates),
     shareQuality: SHARE_QUALITIES.includes(raw.shareQuality) ? raw.shareQuality : defaults.shareQuality,
