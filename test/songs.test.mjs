@@ -6,16 +6,21 @@ import http from "node:http";
 import os from "node:os";
 import path from "node:path";
 import test from "node:test";
+import { deflateSync } from "node:zlib";
 import { around, hop, lineAt, minutes, placeOf } from "../gui/ui/song-time.js";
 import { followLink, readLink, sameSong } from "../src/gui/song-links.mjs";
 import { parseLyrics, readLrc } from "../src/gui/song-lyrics.mjs";
 import { SongSite, coverAddress, readSources } from "../src/gui/song-site.mjs";
-import { addWords, readWords } from "../src/gui/song-words.mjs";
+import { addWords, guessWords, openKrc, readWords } from "../src/gui/song-words.mjs";
 import { AppStore, normalizeSongSite } from "../src/gui/store.mjs";
 import { tidy, until } from "../scripts/stand-in.mjs";
 
 const BOT = "0a1b2c3d-1111-4222-8333-444455556666";
 const song = (id, more = {}) => ({ id: String(id), name: `歌 ${id}`, artist: "北窗 / 远山", album: "候鸟", duration: 200, coverUrl: "/c.png", platform: "netease", secret: "x", ...more });
+
+/** As Kugou packs its lyrics. */
+const KRC = [64, 71, 97, 119, 94, 50, 116, 71, 81, 54, 49, 45, 206, 210, 110, 105];
+const krc = (text) => Buffer.concat([Buffer.from("krc1"), deflateSync(Buffer.from(text)).map((x, i) => x ^ KRC[i % 16])]).toString("base64");
 
 async function site(t, { door = true, bots = true } = {}) {
   const seen = [];
@@ -35,7 +40,7 @@ async function site(t, { door = true, bots = true } = {}) {
       if (url.pathname === "/a.js") return send(200, `const BOT="${BOT}";fetch("/api/player/"+BOT)`);
       if (req.method !== "GET" && req.headers.origin !== base) return send(403, { error: "bad origin" });
       if (url.pathname === "/api/session/guest") return send(200, {}, { "Set-Cookie": `tsmb_session=s${st.sessions}; Path=/` });
-      if (url.pathname === "/api/song/lyric/v1") return send(200, { yrc: { lyric: "[1400,1500](1400,1200,0)一\n[3100,900](3100,400,0)二" } });
+      if (url.pathname === "/api/song/lyric/v1") return send(200, url.searchParams.get("id") !== "2" ? {} : { yrc: { lyric: "[1400,1500](1400,1200,0)一\n[3100,900](3100,400,0)二" } });
       const admin = cookie.includes("tsmb_session=boss");
       if (url.pathname === "/api/session/login") { const x = JSON.parse(body); return x.username === "boss" && x.password === "geheim123" ? send(200, {}, { "Set-Cookie": "tsmb_session=boss; Path=/" }) : send(401, { error: "invalid credentials" }); }
       if (url.pathname === "/api/session/logout") return send(200, {});
@@ -43,7 +48,7 @@ async function site(t, { door = true, bots = true } = {}) {
       if (url.pathname.startsWith("/api/") && !admin && !cookie.includes(`tsmb_session=s${st.sessions}`)) return send(401, { error: "unauthenticated" });
       const status = { id: BOT, name: "陶吉吉", connected: true, playing: true, paused: st.paused, currentSong: st.queue[st.at] ?? null, volume: 40, playMode: "loop", elapsed: st.elapsed, queueSize: st.queue.length };
       if (url.pathname === "/api/bot") return bots ? send(200, { bots: [{ ...status, id: "11111111-1111-1111-1111-111111111111", name: "别的", connected: true }, status] }) : send(404, { error: "no" });
-      if (url.pathname === "/api/music/providers") return send(200, { enabled: ["netease", "youtube"], default: "netease" });
+      if (url.pathname === "/api/music/providers") return send(200, { enabled: ["netease", "youtube", "kugou"], default: "netease" });
       if (url.pathname === "/api/bot/settings") {
         if (!admin) return send(403, { error: "forbidden" });
         if (req.method === "POST") { const x = JSON.parse(body); Object.assign(st.rules, x.guestMode?.permissions); st.autoPause = x.autoPauseOnEmpty ?? st.autoPause; }
@@ -61,6 +66,9 @@ async function site(t, { door = true, bots = true } = {}) {
       if (url.pathname.startsWith("/api/music/playlist/")) return send(200, { songs: url.pathname.endsWith("404404") ? [] : Array.from({ length: 230 }, (_, i) => song(1000 + i)) });
       if (url.pathname === "/site/source") return send(200, { src: "youtube" });
       if (url.pathname === "/site/lyrics") return send(200, { lrc: "[00:01.50]一\n[00:03.00]二" });
+      if (url.pathname === "/search") return send(200, { candidates: url.search.includes("hash=0123") ? [{ id: "x", accesskey: "../" }, { id: "5", accesskey: "AB", duration: 200400 }] : [] });
+      if (url.pathname === "/download") return send(200, { content: krc("[500,900]<0,900,0>一\n[2000,900]<0,900,0>二") });
+      if (url.pathname === "/api/music/search" && url.searchParams.get("platform") === "kugou") return send(200, { songs: url.searchParams.get("q").startsWith("歌 3") ? [song("0123456789abcdef0123456789abcdef|1|2", { name: "歌 3", platform: "kugou" })] : [] });
       if (url.pathname === "/api/music/search") return send(200, { songs: Array.from({ length: 20 }, (_, i) => song(50 + i + Number(url.searchParams.get("offset")))) });
       if (url.pathname === "/c.png") { res.end(Buffer.concat([Buffer.from("\x89PNG\r\n\x1a\n", "latin1"), Buffer.alloc(20)])); return; }
       const what = url.pathname.split(`/api/player/${BOT}`)[1];
@@ -108,8 +116,8 @@ test("the password once, then its cookie; the bot that is on our server", async 
   const { player } = s.state();
   assert.deepEqual([player.song.name, player.song.artist, player.index, player.queue.length, player.playing, player.volume, player.mode, player.duration], ["歌 1", "北窗、远山", 0, 3, true, 40, "loop", 200]);
   assert.ok(!JSON.stringify(s.state()).includes("site_auth"));
-  await until(() => s.sources.length === 2);
-  assert.deepEqual([s.sources, s.source], [[{ id: "netease", name: "网易云" }, { id: "youtube", name: "YouTube" }], "youtube"]);
+  await until(() => s.sources.length === 3);
+  assert.deepEqual([s.sources, s.source], [[{ id: "netease", name: "网易云" }, { id: "youtube", name: "YouTube" }, { id: "kugou", name: "酷狗" }], "youtube"]);
 });
 
 test("the next start needs no password, and an ended session is begun again", async (t) => {
@@ -150,7 +158,7 @@ test("asked only while somebody looks", async (t) => {
   await new Promise((resolve) => { setTimeout(resolve, 40); });
   assert.deepEqual(seen, []);
   s.watch(true);
-  await until(() => s.phase === "on" && s.sources.length === 2);
+  await until(() => s.phase === "on" && s.sources.length === 3);
   s.watch(false);
   const count = seen.length;
   await new Promise((resolve) => { setTimeout(resolve, 2700); });
@@ -190,7 +198,7 @@ test("the long list only when it has changed; which of two; whose song", async (
   st.at = 2;
   const s = open(t, base);
   s.watch(true);
-  await until(() => s.phase === "on" && s.sources.length === 2);
+  await until(() => s.phase === "on" && s.sources.length === 3);
   assert.deepEqual([s.player.index, s.player.song.by, s.player.queue[1].name, s.player.queue[1].artist, s.player.queue[1].by], [2, "", "原名", "原唱", "阿泽"]);
   const lists = () => seen.filter((x) => x.endsWith("/queue")).length;
   await until(() => seen.filter((x) => x === "GET /api/bot").length >= 2);
@@ -205,7 +213,7 @@ test("nothing is sent to the page while a song simply goes on", async (t) => {
   let changes = 0;
   const s = open(t, base, { onChange: () => { changes += 1; } });
   s.watch(true);
-  await until(() => s.phase === "on" && s.sources.length === 2);
+  await until(() => s.phase === "on" && s.sources.length === 3);
   const before = changes;
   st.elapsed += 2.5;
   await new Promise((resolve) => { setTimeout(resolve, 2800); });
@@ -383,33 +391,59 @@ test("the same song at another place", () => {
   assert.equal(sameSong(at("Cold Water", "Northern Lights", 0), [at("cold water!", "northern lights", 0, "it")]).id, "it");
 });
 
-const TIMED = '{"t":0,"c":[{"tx":"x"}]}\n[1400,1500](1400,300,0)第(1700,1200,0)一\n[3100,900](3100,400,0)Hello (3500,500,0)you (oh)';
-test("word by word: read, put to the lines, or left alone", () => {
+const TIMED = '{"t":0,"c":[{"tx":"x"}]}\n[1400,1500](1400,300,0)第(1700,1200,0)一\n[3100,900](3100,400,0)Hello (3500,500,0)you (oh)\n[6000,900](6000,900,0)雪';
+test("word by word: NetEase and Kugou, put to the lines or left alone", () => {
   const timed = readWords(TIMED);
-  assert.deepEqual(timed.map((x) => x.words), [[[1.4, 0.3, "第"], [1.7, 1.2, "一"]], [[3.1, 0.4, "Hello "], [3.5, 0.5, "you (oh)"]]]);
-  const lines = [{ time: 1.5, text: "第一", translation: "first" }, { time: 3, text: "hello you, oh", translation: "" }];
-  const same = addWords(lines, timed);
-  assert.deepEqual([same[0].time, same[0].translation, same[1].words.length], [1.4, "first", 2]);
-  // The same recording from elsewhere, five seconds later: all of it moves.
-  const later = addWords(lines.map((x) => ({ ...x, time: x.time + 5 })), timed, false);
-  assert.ok(Math.abs(later[0].words[1][0] - 6.7) < 0.2);
+  assert.deepEqual(timed.map((x) => x.words), [[[1.4, 0.3, "第"], [1.7, 1.2, "一"]], [[3.1, 0.4, "Hello "], [3.5, 0.5, "you (oh)"]], [[6, 0.9, "雪"]]]);
+  const file = krc("\ufeff[ar:x]\r\n[0,900]<0,400,0>词：<400,500,0>某人\r\n[1400,1500]<0,300,0>第<300,1200,0>一\r\n[3100,900]<0,400,0>Hello <400,500,0>you (oh)\r\n[6000,900]<0,900,0>雪");
+  assert.deepEqual(openKrc(file).slice(1), timed, "the same, though written otherwise");
+  for (const bad of ["", null, "a3JjMQ==", Buffer.from("[1,2]x").toString("base64")]) assert.deepEqual(openKrc(bad), []);
+  const lines = [{ time: 0, text: "词 : 某人", translation: "" }, { time: 1.5, text: "第一", translation: "first" }, { time: 3, text: "hello you, oh", translation: "" }, { time: 6.1, text: "雪", translation: "snow" }];
+  const same = addWords(lines, openKrc(file));
+  assert.deepEqual(same.map((x) => [x.time, x.text, x.translation]), [[1.4, "第一", "first"], [3.1, "Hello you (oh)", ""], [6, "雪", "snow"]]);
+  // Another version of the recording, five seconds later: all of it moves. Other characters do not matter.
+  const later = lines.map((x) => ({ ...x, time: x.time + 5 }));
+  assert.ok(Math.abs(addWords(later, timed, false)[0].words[1][0] - 6.7) < 0.25);
+  const chant = (from, gaps, text) => { let t = from; return gaps.map((gap, i) => { t += gap; return { time: t, end: t + 1, text: `${text} ${i}`, translation: "", words: [[t, 1, `${text} ${i}`]] }; }); };
+  const gaps = [3, 4.1, 2.7, 6, 3.3, 5.2, 2.2, 7.4];
+  assert.equal(addWords(chant(9, gaps, "風"), chant(2, gaps, "风"), false).length, 8);
+  // Two lines there for one here, and not quite at the same time.
+  const halves = [[9.7, "想把自己"], [11.4, "放进冰箱"], [14.2, "我来帮你"], [15.9, "感受凉爽"], [18.7, "就是现在"], [20.4, "放大招了"]].map(([time, text]) => ({ time, end: time + 1.5, words: [...text].map((x, i) => [time + i * 0.2, 0.2, x]) }));
+  assert.equal(addWords([{ time: 9.42, text: "想把自己放进冰箱" }, { time: 14.13, text: "我来帮你感受凉爽" }, { time: 18.94, text: "就是现在 放大招了" }], halves, false).length, 6);
   // Another recording: the lines do not keep their distance.
-  assert.equal(addWords([{ ...lines[0], time: 4 }, { ...lines[1], time: 12 }], timed, false), null);
-  assert.equal(addWords([{ time: 1, text: "别的歌" }, { time: 2, text: "不一样" }], timed), null);
+  assert.equal(addWords(chant(9, gaps, "风"), chant(2, [...gaps].reverse(), "雨"), false), null);
+  assert.equal(addWords([], timed, false), null);
   assert.equal(addWords(lines, readWords("")), null);
   assert.equal(addWords([], timed)[1].text, "Hello you (oh)");
-  assert.deepEqual(readWords(null), []);
 });
 
-test("the words of a song, also of one from elsewhere", async (t) => {
+test("a guess for songs that nobody has timed", () => {
+  const [credit, first, second, last, sign] = guessWords([{ time: 0, text: "作词 : 某人" }, { time: 10, text: "雪落下来，" }, { time: 12, text: "Slowly falling (oh)" }, { time: 30, text: "很慢" }, { time: 40, text: "♪" }], 60);
+  assert.equal(credit.words, undefined);
+  assert.equal(sign.words, undefined);
+  assert.deepEqual(first.words.map((w) => w[2]), ["雪", "落", "下", "来，"]);
+  assert.equal(first.words[0][0], 10);
+  assert.ok(first.end > 11.7 && first.end <= 12, "it fills the time of its line");
+  assert.deepEqual(second.words.map((w) => w[2]), ["Slowly ", "falling ", "(oh)"]);
+  assert.ok(second.end < 16, "a long pause is a pause");
+  assert.ok(last.words[1][1] > last.words[0][1]);
+  for (const { words } of [first, second, last]) words.forEach((w, i) => assert.ok(i === 0 || Math.abs(words[i - 1][0] + words[i - 1][1] - w[0]) < 0.01));
+});
+
+test("the words of a song: from NetEase, else from Kugou, else there is the guess", async (t) => {
   const { base, seen } = await site(t, { door: false });
   const s = open(t, base);
-  s.wordsFrom = base;
+  s.wordsFrom = { netease: base, kugou: base };
   s.watch(true);
-  await until(() => s.phase === "on");
+  await until(() => s.phase === "on" && s.sources.some((x) => x.id === "kugou"));
   const lines = await s.words("netease:2");
   assert.deepEqual([lines[0].text, lines[0].words[0]], ["一", [1.4, 1.2, "一"]]);
-  assert.ok(seen.some((x) => x.startsWith("GET /api/song/lyric/v1?id=2&")));
+  assert.ok(seen.some((x) => x.startsWith("GET /api/song/lyric/v1?id=2&")) && !seen.some((x) => x.startsWith("GET /search")));
+  const other = await s.words("netease:3"); // not there: Kugou, by the file that the site's search finds
+  assert.ok(seen.some((x) => x.startsWith("GET /search?") && x.endsWith("&duration=200000&hash=0123456789abcdef0123456789abcdef")));
+  assert.deepEqual(other.map((x) => [x.text, x.words.length, x.time]), [["一", 1, 1.5], ["二", 1, 3]], "moved by the second that it begins earlier");
+  assert.equal(await s.words("netease:1"), null);
+  assert.deepEqual((await s.guessed("netease:1")).map((x) => x.words.length), [1, 1]);
   assert.equal(await s.words("netease:nie"), null);
 });
 

@@ -747,7 +747,7 @@ export const ACTIONS = {
   "song-order": (c, p) => c.songSite.order(String(p.what), p.value),
   "song-search": (c, p) => c.songSite.search({ query: p.query, source: String(p.source ?? ""), offset: p.offset }),
   "song-history": (c) => c.songSite.history(),
-  async "song-lyrics"(c, p) { return { lines: await c.songSite.lyrics(String(p.key)) }; },
+  async "song-lyrics"(c, p) { return { lines: await c.songSite.guessed(String(p.key)) }; },
   async "song-words"(c, p) { return { lines: await c.songSite.words(String(p.key)) }; },
 
   "song-lists": (c) => c.songSite.lists(),

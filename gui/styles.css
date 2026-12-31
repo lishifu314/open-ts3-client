@@ -304,7 +304,7 @@ textarea.text-input { height: auto; min-height: 84px; padding: 11px 15px; font-s
 .chan-members .member { min-height: 42px; padding-left: 22px; gap: 17px; }
 .chan.drop, .here.drop { box-shadow: inset 0 0 0 2px var(--ice); border-radius: 20px; }
 
-#channelTree { mask-image: linear-gradient(#000 calc(100% - 100px), transparent calc(100% - 66px)); }
+#channelTree { -webkit-mask-image: linear-gradient(#000 calc(100% - 100px), transparent calc(100% - 66px)); mask-image: linear-gradient(#000 calc(100% - 100px), transparent calc(100% - 66px)); }
 .self-bar { position: absolute; left: 10px; right: 10px; bottom: 10px; display: flex; align-items: center; gap: 4px; height: 62px; padding: 0 7px 0 10px; border-radius: 24px; }
 .self-open { display: flex; align-items: center; gap: 12px; flex: 1; min-width: 0; height: 100%; }
 .self-open .line-text b { font-size: 15px; font-weight: 600; line-height: 20px; }
@@ -617,9 +617,9 @@ a.line, a.pill, a.text-btn { text-decoration: none; }
 .reading .song-names { margin: 0; text-align: left; }
 .silent.song-now { grid-template-rows: auto auto 12px auto auto; }
 .silent .song-words { visibility: hidden; }
-.song-words { grid-area: words; position: relative; min-height: 0; margin: 6px 0 4px; overflow: hidden; overscroll-behavior: contain; scrollbar-width: none; text-align: center; mask-image: linear-gradient(transparent, #000 26%, #000 74%, transparent); }
+.song-words { grid-area: words; position: relative; min-height: 0; margin: 6px 0 4px; overflow: hidden; overscroll-behavior: contain; scrollbar-width: none; text-align: center; -webkit-mask-image: linear-gradient(transparent, #000 26%, #000 74%, transparent); mask-image: linear-gradient(transparent, #000 26%, #000 74%, transparent); }
 .song-words::before, .song-words::after { content: ""; display: block; height: calc(50% - 24px); }
-.reading .song-words { --word: 25px; overflow: hidden auto; mask-image: linear-gradient(transparent, #000 14%, #000 84%, transparent); }
+.reading .song-words { --word: 25px; overflow: hidden auto; -webkit-mask-image: linear-gradient(transparent, #000 14%, #000 84%, transparent); mask-image: linear-gradient(transparent, #000 14%, #000 84%, transparent); }
 .word { position: relative; padding: 9px 6px 7px; border-radius: 14px; font-size: var(--word); font-weight: 650; line-height: 1.36; color: rgba(226, 236, 250, .5); scale: .84; transition: scale .3s cubic-bezier(.2, .8, .2, 1), color .3s; }
 .song-now:not(.reading) .word { padding: 7px 6px 4px; }
 .word small { display: block; margin-top: 2px; font-size: .68em; font-weight: 400; line-height: 1.4; }
@@ -1104,7 +1104,7 @@ textarea.song-link { resize: none; font-size: 15px; line-height: 22px; }
   .mark { place-items: center; width: 38px; height: 38px; border-radius: 19px; background: linear-gradient(160deg, var(--acc-hi, #58b7ff), var(--acc-lo, #1b4fd0)); color: #fff; }
   .search { margin: 0 14px 10px; }
   .list-col .scroll, #privateList { padding: 2px 14px calc(var(--bottom, 150px) + 18px); }
-  #channelTree { mask-image: none; }
+  #channelTree { -webkit-mask-image: none; mask-image: none; }
   .self-bar { display: none; }
   .here-people { padding-bottom: 8px; }
 
@@ -1193,7 +1193,8 @@ textarea.song-link { resize: none; font-size: 15px; line-height: 22px; }
     .song-now:not(.silent) .song-cover { width: min(100%, var(--h) - 268px); }
     .song-now:not(.silent) .cover.big { border-radius: 26px; }
     .song-now:not(.silent) .song-names { margin: 14px 0 10px; text-align: center; }
-    .song-now:not(.silent) .song-words { overflow: hidden auto; margin: 0 0 8px; text-align: left; mask-image: linear-gradient(transparent, #000 14%, #000 84%, transparent); }
+    .song-now:not(.silent) .song-names h3 { -webkit-line-clamp: 2; }
+    .song-now:not(.silent) .song-words { overflow: hidden auto; margin: 0 0 8px; text-align: left; -webkit-mask-image: linear-gradient(transparent, #000 14%, #000 84%, transparent); mask-image: linear-gradient(transparent, #000 14%, #000 84%, transparent); }
     .song-now:not(.silent) .word { padding: 10px 6px 8px; transform-origin: 0 50%; }
     .song-buttons { max-width: 540px; }
   }

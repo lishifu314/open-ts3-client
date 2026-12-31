@@ -66,9 +66,6 @@ export function lyricsPane({ jump, open, now }) {
     if (spot.x !== undefined) return spot;
     const { node, words } = nodes[spot.line];
     const on = words[spot.word] ?? node.firstChild;
-    const first = spot.word < 0;
-    // Before the line when there are no words to hop on, else on the middle of the word.
-    if (first) { const range = document.createRange(); range.selectNodeContents(on); const own = node.getBoundingClientRect(); const r = range.getClientRects()[0] ?? own; const k = own.width / node.offsetWidth || 1; Object.assign(spot, { x: node.offsetLeft + (r.left - own.left) / k - 13, y: node.offsetTop + (r.top - own.top) / k + r.height / k / 2 + 9 }); return spot; }
     return Object.assign(spot, { x: node.offsetLeft + on.offsetLeft + on.offsetWidth / 2, y: node.offsetTop + on.offsetTop + 3 });
   }
 

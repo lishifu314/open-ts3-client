@@ -13,7 +13,7 @@ import { createHash } from "node:crypto";
 import { imageType } from "./file-store.mjs";
 import { followLink, sameSong } from "./song-links.mjs";
 import { parseLyrics } from "./song-lyrics.mjs";
-import { addWords, readWords } from "./song-words.mjs";
+import { addWords, guessWords, openKrc, readWords } from "./song-words.mjs";
 
 const TIMEOUT_MS = 15_000;
 const SEARCH_TIMEOUT_MS = 30_000; // YouTube takes its time
@@ -73,6 +73,12 @@ export function coverAddress(raw, origin) {
 }
 
 /** What the site wants back when a song is asked for: its own fields, as it gave them. */
+/** What others say about a lyric. */
+async function askFor(url, referer = "") {
+  const res = await fetch(url, { headers: { "User-Agent": "Mozilla/5.0", ...(referer ? { Referer: referer } : {}) }, signal: AbortSignal.timeout(TIMEOUT_MS) });
+  if (!res.ok) throw new Error(`逐字歌词取不到（${res.status}）`);
+  return res.json();
+}
 const bare = (raw) => Object.fromEntries(["id", "name", "artist", "album", "duration", "coverUrl", "platform", "bvid", "cid", "mid", "mediaId", "hash", "albumId", "vip", "m"].filter((key) => raw[key] !== undefined && raw[key] !== null).map((key) => [key, raw[key]]));
 
 /** Those that the bot counts as nobody in particular. */
@@ -92,7 +98,7 @@ export class SongSite {
   #covers = new Map(); // key -> { url, job?, used? }
   #lyrics = new Map(); // song -> promise of the lines
   #words = new Map(); // the same with the time of each word, or null
-  wordsFrom = "https://music.163.com"; // the only one that hands them out
+  wordsFrom = { netease: "https://music.163.com", kugou: "https://lyrics.kugou.com" }; // who writes them down
   #generation = 0;
   #light = true; // whether it can tell the song without the whole list
   #listed = { key: "", at: 0, queue: [] }; // the list as it was given last
@@ -727,6 +733,9 @@ export class SongSite {
     return null;
   }
 
+  /** Lines of { time, text, translation }, and `words` by a guess. */
+  async guessed(key) { return guessWords(await this.lyrics(key), Number(this.#songs.get(String(key))?.duration) || 0); }
+
   /** Lines of { time, text, translation }. */
   lyrics(key) {
     const known = this.#lyrics.get(key);
@@ -744,7 +753,7 @@ export class SongSite {
     return job;
   }
 
-  /** The lines again, and when each word is sung. Null when nobody has written that down. */
+  /** The lines again, with the time of each word as somebody has written it down. Null when nobody has: then there is only the guess. */
   words(key) {
     const known = this.#words.get(key);
     if (known) return known;
@@ -752,21 +761,47 @@ export class SongSite {
     if (!song) return Promise.resolve(null);
     const job = (async () => {
       const lines = await this.lyrics(key).catch(() => []);
-      const same = song.platform === "netease";
-      if (!same && !lines.length) return null;
-      // Songs from elsewhere: the same recording at NetEase, if it is there.
       const named = { ...song, name: song.m?.n || song.name, artist: song.m?.a || song.artist };
-      const id = same ? song.id : (await this.#elsewhere(named, ["netease"]))?.id;
-      if (!/^\d+$/.test(String(id ?? ""))) return null;
-      const res = await fetch(`${this.wordsFrom}/api/song/lyric/v1?id=${id}&cp=false&tv=0&lv=0&rv=0&kv=0&yv=0&ytv=0&yrv=0`, { headers: { "User-Agent": "Mozilla/5.0", Referer: "https://music.163.com/" }, signal: AbortSignal.timeout(TIMEOUT_MS) });
-      if (!res.ok) throw new Error(`逐字歌词取不到（${res.status}）`);
-      const answer = await res.json();
-      return addWords(lines, readWords(answer?.yrc?.lyric), same);
+      let failed = null;
+      for (const from of [this.#wordsOfNetease, this.#wordsOfKugou]) {
+        try {
+          const found = await from.call(this, named, lines);
+          if (found) return found;
+        } catch (error) { failed = error; }
+      }
+      if (failed) throw failed;
+      return null;
     })();
     this.#words.set(key, job);
     job.catch(() => this.#words.delete(key));
     if (this.#words.size > MAX_LYRICS) this.#words.delete(this.#words.keys().next().value);
     return job;
+  }
+
+  /** Of the very song, or of the same recording there. */
+  async #wordsOfNetease(song, lines) {
+    const same = song.platform === "netease";
+    const id = same ? song.id : (await this.#elsewhere(song, ["netease"]))?.id;
+    if (!/^\d+$/.test(String(id ?? ""))) return null;
+    const answer = await askFor(`${this.wordsFrom.netease}/api/song/lyric/v1?id=${id}&cp=false&tv=0&lv=0&rv=0&kv=0&yv=0&ytv=0&yrv=0`, "https://music.163.com/");
+    return addWords(lines, readWords(answer?.yrc?.lyric), same);
+  }
+
+  /** Kugou has them for nearly every song. Its lyrics are found by the file: `hash` is the first part of the bot's number for a song. */
+  async #wordsOfKugou(song, lines) {
+    const same = song.platform === "kugou";
+    const there = same ? song : await this.#elsewhere(song, ["kugou"]);
+    const hash = /^[0-9a-f]{32}/i.exec(String(there?.id ?? ""))?.[0];
+    if (!hash) return null;
+    const long = Math.round((there.duration || song.duration || 0) * 1000);
+    const { candidates } = await askFor(`${this.wordsFrom.kugou}/search?ver=1&man=yes&client=pc&keyword=${encodeURIComponent(String(there.name ?? "").slice(0, 80))}&duration=${long}&hash=${hash}`);
+    const good = (Array.isArray(candidates) ? candidates : []).filter((x) => /^\d+$/.test(String(x?.id)) && /^[0-9A-F]+$/i.test(String(x.accesskey)) && (!long || !x.duration || Math.abs(x.duration - long) < 3000));
+    for (const { id, accesskey } of good.slice(0, 3)) {
+      const file = await askFor(`${this.wordsFrom.kugou}/download?ver=1&client=pc&id=${id}&accesskey=${accesskey}&fmt=krc&charset=utf8`);
+      const found = addWords(lines, openKrc(file?.content), same);
+      if (found) return found;
+    }
+    return null;
   }
 
   /* ---------------- covers ---------------- */

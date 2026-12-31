@@ -1,6 +1,6 @@
 {
   "name": "open-ts3-client",
-  "version": "0.11.0",
+  "version": "0.11.1",
   "description": "A connectable open-source TeamSpeak 3 client (CLI + Electron GUI) with full-duplex Opus voice, jitter buffer and browser audio processing, built on the MIT-licensed @honeybbq/teamspeak protocol SDK.",
   "type": "module",
   "license": "MIT",
