@@ -1,8 +1,8 @@
 // Sounds and notifications: what happens while nobody looks at the window.
 // The sounds are made here, so there are no files and no licences.
 // What there is to tell comes from src/gui/alerts.mjs.
-import { S, avatar, clientById, clientByUid, hereId, isPhone, online, peopleIn, selfId } from "./core.js";
-import { closeAll, overlayOpen, showBanner } from "./overlay.js";
+import { S, api, avatar, clientById, clientByUid, hereId, isPhone, online, peopleIn, selfId } from "./core.js";
+import { closeAll, fail, overlayOpen, showBanner, toast } from "./overlay.js";
 import { openPanel, openPrivate, setPage, showChat } from "./shell.js";
 
 /** Notes as [frequency, start, length] in Hz and seconds. */
@@ -103,7 +103,7 @@ let before = null;
 export function renderAlerts() {
   const s = S.state;
   const now = {
-    phase: s.phase, here: hereId(), ids: new Set(peopleIn(hereId()).map((c) => c.id)), input: s.voice.inputMuted, output: s.voice.outputMuted, active: s.voice.active,
+    phase: s.phase, here: hereId(), ids: new Set(peopleIn(hereId()).map((c) => c.id)), input: s.voice.inputMuted, output: s.voice.outputMuted, active: s.voice.active, headphonesOut: Boolean(s.voice.headphonesOut),
     streams: new Set(s.streams.list.filter((x) => clientById(x.clientID)?.channelID === hereId()).map((x) => x.id)),
   };
   const old = before;
@@ -114,6 +114,8 @@ export function renderAlerts() {
   if (old.phase === "connected" && now.phase === "reconnecting") sound("lost");
   if (old.phase === "reconnecting" && now.phase === "connected") sound("back");
   if (!online() || old.phase !== "connected" || now.phase !== "connected") return;
+  if (now.headphonesOut && !old.headphonesOut) toast("耳机断开了，先停了收听", { icon: "speaker-slash:fill", stay: 0, action: { text: "用喇叭听", run: () => api("/api/mute", { output: false }).catch(fail) } });
+  if (!now.headphonesOut && old.headphonesOut) for (const t of document.querySelectorAll('.toast[data-text="耳机断开了，先停了收听"]')) t.remove();
 
   if (now.active && old.active && now.input !== old.input) sound(now.input ? "mute" : "unmute");
   const quiet = now.output; // "闭听" silences everything but the own mute key

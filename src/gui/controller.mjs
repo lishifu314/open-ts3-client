@@ -143,6 +143,7 @@ export class GuiController {
     this.voiceOp = Promise.resolve();
     this.inputMuted = false;
     this.outputMuted = false;
+    this.headphonesOut = false; // not listening because they came off
     this.speaking = new Map();
     this.logs = [];
     this.logSeq = 0;
@@ -211,6 +212,7 @@ export class GuiController {
       },
     });
     this.nativePlayback = nativePlayback; // Android: AudioTrack instead of WebAudio output
+    if (nativePlayback) nativePlayback.onEvent = (event) => this._headphones(event);
     this._configureBridge();
 
     this.tickTimer = setInterval(() => this._tick(), 200);
@@ -303,6 +305,7 @@ export class GuiController {
       playbackEnabled: this.voice?.playbackEnabled ?? this.settings.playback,
       inputMuted: this.inputMuted,
       outputMuted: this.outputMuted,
+      headphonesOut: this.headphonesOut,
       sound: this.sounding,
       captureDevice: stats?.captureDevice ?? null,
       playbackBufferedBytes: stats?.playbackBufferedBytes ?? 0,
@@ -1416,7 +1419,7 @@ export class GuiController {
     for (const key of ["channelNotices", "musicPage", "stickerMotion", "steady", "look", "snow", "snowColor", "backColor", "accentColor", "uiScale", "soundVolume", "overlay", "overlayCorner", "soundGain", "soundKeys", "shareQuality", "stunServers", "turnServer", "turnUser", "turnPassword"]) {
       if (Object.hasOwn(payload, key)) next[key] = payload[key];
     }
-    for (const key of ["snowfall", "sounds", "notify", "showPictures", "closeToTray", "updates", "autoConnect"]) booleanField(payload, key, next);
+    for (const key of ["snowfall", "sounds", "notify", "showPictures", "closeToTray", "updates", "autoConnect", "duckSongs", "headsetMute"]) booleanField(payload, key, next);
     if (Object.hasOwn(payload, "transmitMode")) {
       if (!TRANSMIT_MODES.includes(payload.transmitMode)) throw new Error("未知的说话方式");
       next.transmitMode = payload.transmitMode;
@@ -1507,6 +1510,7 @@ export class GuiController {
     // Device, processing and volume changes of the browser backend apply live.
     this._configureBridge();
     this.voice?.setTransmitMode?.(this.settings.transmitMode);
+    this.voice?.setDuck?.(this.settings.duckSongs);
     this._followChannel();
     if (before.saveChats !== this.settings.saveChats && this.client) this._changeChatSaving();
     if (before.updates !== this.settings.updates) this.updates.follow(this.settings.updates);
@@ -1624,6 +1628,7 @@ export class GuiController {
       }
       this._followChannel(); // in case we moved meanwhile
       this._applyContacts();
+      session.setDuck?.(this.settings.duckSongs);
       try {
         if (this.inputMuted) await session.setInputMuted(true);
         if (this.outputMuted) await session.setOutputMuted(true);
@@ -1659,7 +1664,19 @@ export class GuiController {
     }
   }
 
-  async setMute(payload = {}) {
+  /** The phone's headphones came off or are back. What was heard in private does not go on aloud. */
+  _headphones(event) {
+    if (event === "unplugged") {
+      if (!this.settings.headsetMute || !this.voice || this.outputMuted) return;
+      this.addLog("info", "耳机断开了，先停了收听");
+      this.setMute({ output: true }, { byHeadphones: true }).catch(() => {});
+    } else if (event === "plugged" && this.headphonesOut) {
+      this.addLog("info", "耳机接回来了，继续收听");
+      this.setMute({ output: false }, { byHeadphones: true }).catch(() => {});
+    }
+  }
+
+  async setMute(payload = {}, { byHeadphones = false } = {}) {
     if (!payload || typeof payload !== "object") throw new Error("缺少静音参数");
     if (!Object.hasOwn(payload, "input") && !Object.hasOwn(payload, "output")) {
       throw new Error("没有要修改的静音状态");
@@ -1679,7 +1696,8 @@ export class GuiController {
       }
       if (Object.hasOwn(payload, "output")) {
         this.outputMuted = payload.output;
-        this.store.remember({ deaf: payload.output });
+        this.headphonesOut = byHeadphones && payload.output;
+        if (!byHeadphones) this.store.remember({ deaf: payload.output }); // the next start is not silent because of them
         if (session) tasks.push(session.setOutputMuted(payload.output));
       }
       if (this.inputMuted) this.speaking.delete(Number(this.client?.clientID));

@@ -85,6 +85,8 @@ export const DEFAULT_APP_SETTINGS = Object.freeze({
   soundKeys: {}, // "mine/sound-….opus" -> "Ctrl+1": keys that also work in games
   stickerMotion: "loop", // the drawn stickers: "loop" | "once" | "off"
   steady: true, // phones: plays silence in the background, so that the phone does not stop the app
+  duckSongs: false, // a song gets quieter while somebody talks
+  headsetMute: true, // phones: stop listening when the headphones come off, go on when they are back
   look: "ice", // what the panels are made of: "ice" | "plain", which costs less
   updates: true, // look for a new version now and then
   shareQuality: "clear",
@@ -252,6 +254,8 @@ export function normalizeAppSettings(input = {}) {
     songControls: bool(raw.songControls, defaults.songControls),
     musicPage: raw.musicPage === "site" ? "site" : defaults.musicPage,
     look: raw.look === "plain" ? "plain" : defaults.look,
+    duckSongs: bool(raw.duckSongs, defaults.duckSongs),
+    headsetMute: bool(raw.headsetMute, defaults.headsetMute),
     updates: bool(raw.updates, defaults.updates),
     shareQuality: SHARE_QUALITIES.includes(raw.shareQuality) ? raw.shareQuality : defaults.shareQuality,
     stunServers: normalizeStunServers(raw.stunServers),

@@ -47,7 +47,6 @@ export {
   VoiceMixer,
   createIntervalClock,
   createManualClock,
-  mixFrames,
   seqDiff,
 } from "./jitter.mjs";
 export {

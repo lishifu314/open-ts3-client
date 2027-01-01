@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import dgram from "node:dgram";
 import test from "node:test";
 
 import { AUDIO_FRAME_BYTES, AUDIO_FRAME_SAMPLES } from "../src/audio.mjs";
@@ -8,9 +9,9 @@ import {
   SpeakerStream,
   VoiceMixer,
   createManualClock,
+  createIntervalClock,
   emptyJitterStats,
   lateness,
-  mixFrames,
   seqDiff,
 } from "../src/jitter.mjs";
 
@@ -196,12 +197,12 @@ test("a big sequence jump is skipped after a short fade instead of being filled 
   assert.equal(st2.lost, 998);
 });
 
-test("latency is bounded: a huge burst drops the oldest frames beyond target + 15", () => {
+test("latency is bounded: of a burst of more than 2 s the oldest frames are dropped", () => {
   const { s, stats } = stream({ minTargetFrames: 2 });
-  for (let i = 0; i < 20; i += 1) s.push({ seq: i, data: pkt(i), receivedAt: i * 20 });
-  assert.equal(s.depth, 17);
+  for (let i = 0; i < 105; i += 1) s.push({ seq: i, data: pkt(i), receivedAt: i * 20 });
+  assert.equal(s.depth, 102);
   assert.equal(stats.overflowDropped, 3);
-  assert.equal(drain(s, 1)[0], 3, "playback resumes from the oldest kept frame");
+  assert.equal(drain(s, 1)[0], 4, "playback resumes from the oldest kept frame, joined with the next to catch up");
 });
 
 test("a buffer left deep by a burst shrinks by merging frames, without dropping any", () => {
@@ -261,19 +262,6 @@ test("high arrival jitter raises the next talk spurt's buffer target", () => {
   assert.ok(s.jitterMs > 10, `jitter estimate ${s.jitterMs.toFixed(1)} ms reflects the bursts`);
   s.push({ seq: seq + 5, data: pkt(1), receivedAt: 2000 });
   assert.ok(s.target > 2, `target ${s.target} frames grew above the 2-frame minimum`);
-});
-
-test("mixFrames sums speakers with saturation", () => {
-  const a = Buffer.alloc(AUDIO_FRAME_BYTES);
-  const b = Buffer.alloc(AUDIO_FRAME_BYTES);
-  a.writeInt16LE(30000, 0); b.writeInt16LE(10000, 0);
-  a.writeInt16LE(-30000, 2); b.writeInt16LE(-10000, 2);
-  a.writeInt16LE(100, 4); b.writeInt16LE(-40, 4);
-  const m = mixFrames([a, b]);
-  assert.equal(m.readInt16LE(0), 32767);
-  assert.equal(m.readInt16LE(2), -32768);
-  assert.equal(m.readInt16LE(4), 60);
-  assert.equal(mixFrames([]), null);
 });
 
 test("VoiceMixer keeps speakers independent and releases decoders", () => {
@@ -462,6 +450,80 @@ test("a song goes on through stalls of up to a second; 0.4.3 threw its deep buff
   assert.deepEqual(silent.filter((t) => t > after && t < 120_000), []);
   const from = played.findIndex((n) => n > after / 20);
   for (let i = from + 1; i < played.length; i += 1) assert.equal(played[i], played[i - 1] + 1, "not one frame is missing");
+});
+
+test("words that the network held back for a second are all played", () => {
+  // His phone: a little loss, 12 % out of order, a stall every now and then. 0.13.0 threw 424 frames away in 41 minutes.
+  const stalls = [];
+  for (let t = 5000; t < 290_000; t += 21_000) stalls.push([t, t + 300 + (t % 7) * 200]);
+  const turns = Array.from({ length: 50 }, (_, i) => 90 + (i * 53) % 260);
+  const { stats, played, sounds } = overNetwork({ turns, stalls, reorder: 0.12 });
+  assert.ok(stats.underruns >= 8, "these stalls are heard, whatever we do");
+  assert.equal(stats.overflowDropped, 0);
+  assert.equal(stats.decoded + stats.late, sounds);
+  assert.ok(stats.late <= 12, `late: ${stats.late}`); // out of order around a stall
+  for (let i = 1; i < played.length; i += 1) assert.ok(played[i] > played[i - 1]);
+});
+
+test("far behind, pauses between words are left out, but not all of a pause", () => {
+  const loud = (k) => k % 50 < 30;
+  const decoder = {
+    decode(buf) { const k = buf[1] << 8 | buf[2]; const out = Buffer.alloc(AUDIO_FRAME_BYTES); for (let i = 0; i < out.length; i += 2) out.writeInt16LE(Math.round((loud(k) ? 6000 : 30) * Math.sin((k * 960 + i / 2) / 30)), i); return out; },
+    conceal: () => Buffer.alloc(AUDIO_FRAME_BYTES), delete() {},
+  };
+  const stats = emptyJitterStats();
+  const s = new SpeakerStream({ clientID: 1, decoder, stats });
+  const packet = (k) => ({ seq: k, data: Buffer.from([1, k >> 8, k & 255]), receivedAt: k * 20 });
+  let k = 0;
+  const live = (ticks) => { for (let i = 0; i < ticks; i += 1) { s.push(packet(k)); k += 1; s.pull(); } };
+  live(200);
+  assert.equal(stats.skipped, 0, "in time nothing is left out");
+  for (let i = 0; i < 70; i += 1) { s.push(packet(k)); k += 1; } // 1.4 s at once
+  assert.ok(s.depth > 60);
+  live(200);
+  assert.ok(s.depth <= s.target + 7, `after 4 s: ${s.depth} frames`);
+  assert.ok(stats.skipped > 15 && stats.skipped < 120, `${stats.skipped} left out`);
+  assert.equal(stats.overflowDropped + stats.lost, 0);
+});
+
+test("the clock: after the app was held up, what arrived is read before the next frame is made", async () => {
+  const clock = createIntervalClock();
+  const order = [];
+  const socket = dgram.createSocket("udp4");
+  socket.on("message", () => order.push("packet"));
+  await new Promise((resolve) => socket.bind(0, "127.0.0.1", resolve));
+  clock.start(() => order.push("tick"));
+  await new Promise((resolve) => setTimeout(resolve, 100));
+  const sender = dgram.createSocket("udp4");
+  await new Promise((resolve) => sender.send("x", socket.address().port, "127.0.0.1", resolve));
+  await new Promise((resolve) => setTimeout(resolve, 30));
+  order.length = 0;
+  await new Promise((resolve) => setImmediate(() => {
+    for (let i = 0; i < 4; i += 1) sender.send("x", socket.address().port, "127.0.0.1");
+    const until = performance.now() + 150;
+    while (performance.now() < until); // nothing else runs
+    resolve();
+  }));
+  await new Promise((resolve) => setTimeout(resolve, 60));
+  clock.stop(); socket.close(); sender.close();
+  assert.ok(order.indexOf("packet") < order.indexOf("tick"), order.join(" "));
+  assert.equal(clock.stalls.count, 1);
+  assert.ok(clock.stalls.longestMs >= 100);
+});
+
+test("the clock follows the rate that it is given", async () => {
+  const count = async (rate) => {
+    const clock = createIntervalClock();
+    let n = 0;
+    clock.setRate(rate);
+    clock.start(() => { n += 1; });
+    await new Promise((resolve) => setTimeout(resolve, 600));
+    clock.stop();
+    return n;
+  };
+  const [slow, fast] = await Promise.all([count(0.5), count(2)]);
+  assert.ok(Math.abs(slow - 15) <= 2, `slow ${slow}`);
+  assert.ok(Math.abs(fast - 60) <= 5, `fast ${fast}`);
 });
 
 test("the next turn is heard from its beginning, though it arrives while the last one still plays", () => {

@@ -43,3 +43,38 @@ test("without a microphone one still hears the others, and talks as soon as ther
   assert.equal(c.voice?.mode, "full-duplex");
   assert.equal(c.inputMuted, true);
 });
+
+test("headphones come off: no sound from the loudspeaker, and on again when they are back", async (t) => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "ots3-phones-"));
+  const server = new StandIn();
+  await server.listen();
+  const nativePlayback = { connected: true, configure() {}, getStatus: () => ({}), close: async () => {}, onEvent: null, createPlayback: () => ({ start: async () => {}, enqueue() {}, clear() {}, stop: async () => {} }) };
+  const store = new AppStore(path.join(dir, "c.json"));
+  const c = new GuiController({ store, nativePlayback, loadAudio: false, appVersion: "test", platform: "android" });
+  t.after(async () => { await c.close(); await server.close(); await tidy(dir); });
+  c.audioBridge.createCapture = async () => ({ start: async () => {}, stop: async () => {} });
+  await connectTo(server).call(c, { nickname: "a", address: "stand.in" });
+  c.generation = 1;
+  await c.setVoice({ enabled: true });
+  const event = async (name) => { nativePlayback.onEvent(name); await new Promise((resolve) => setTimeout(resolve, 60)); };
+
+  await event("unplugged");
+  assert.deepEqual([c.outputMuted, c.headphonesOut], [true, true]);
+  assert.notEqual(store.data?.last?.deaf, true, "the next start is not silent because of them");
+  await event("plugged");
+  assert.deepEqual([c.outputMuted, c.headphonesOut], [false, false]);
+
+  await event("unplugged");
+  await c.setMute({ output: false }); // "through the loudspeaker, please"
+  assert.equal(c.headphonesOut, false);
+
+  await c.setMute({ output: true }); // by hand: headphones change nothing about it
+  await event("unplugged");
+  await event("plugged");
+  assert.equal(c.outputMuted, true);
+  await c.setMute({ output: false });
+
+  await c.setVoice({ headsetMute: false });
+  await event("unplugged");
+  assert.equal(c.outputMuted, false, "switched off");
+});

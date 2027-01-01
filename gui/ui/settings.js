@@ -130,6 +130,8 @@ export function openAudio() {
   const backend = segmented([{ value: "browser", text: "浏览器" }, { value: "ffmpeg", text: "ffmpeg" }], S.state.settings.audioBackend, (audioBackend) => save({ audioBackend }), "音频方式");
   const mic = toggle(true, "启用麦克风", (on) => save({ mic: on }));
   const speaker = toggle(true, "启用扬声器", (on) => save({ playback: on }));
+  const duck = toggle(false, "说话时歌变小", (on) => save({ duckSongs: on }));
+  const headset = toggle(true, "耳机断开就停止收听", (on) => save({ headsetMute: on }));
 
   openDialog({
     title: "麦克风和扬声器", width: 560,
@@ -137,7 +139,9 @@ export function openAudio() {
     body: [
       android() ? null : card(line({ text: "麦克风", right: input }), outputLine),
       group("什么时候发送声音", mode, card(vadLine)),
-      group("收听", card(h("div", { class: "line tall-line" }, h("div", { class: "spread" }, h("b", {}, "音量"), percent), volume))),
+      group("收听", card(h("div", { class: "line tall-line" }, h("div", { class: "spread" }, h("b", {}, "音量"), percent), volume),
+        line({ text: "说话时歌变小", sub: "有人说话就放轻，说完恢复", right: duck }),
+        android() ? line({ text: "耳机断开就停止收听", sub: "不会突然外放，接回来自动继续", right: headset }) : null)),
       group("音质", card(line({ text: "码率", right: quality }), bitrateLine), sending),
       browserGroup, ffmpegGroup,
       group("开关", card(line({ text: "启用麦克风", right: mic }), line({ text: "启用扬声器", right: speaker }))),
@@ -161,6 +165,7 @@ export function openAudio() {
       browserGroup.hidden = ff; ffmpegGroup.hidden = !ff;
       backend.set(s.audioBackend);
       mic.checked = s.mic; speaker.checked = s.playback;
+      duck.checked = s.duckSongs; headset.checked = s.headsetMute;
       const real = S.state.browserAudio?.appliedProcessing;
       const off = real ? [["echoCancellation", "回声消除"], ["noiseSuppression", "降噪"], ["autoGainControl", "自动调大小"]].filter(([k]) => s.browserProcessing?.[k] && real[k] === false).map(([, t]) => t) : [];
       const cuts = S.state.voice.stats?.codec === "Opus Music" && (s.browserProcessing?.noiseSuppression || s.browserProcessing?.autoGainControl);
@@ -404,6 +409,8 @@ function openIdentity() {
   });
 }
 
+const took = (t) => (t ? `${t.usual} ms（最长 ${t.longest}）` : "还没有");
+
 const STATS = [
   ["发送用的编解码器", (st) => st.codec ?? "?"],
   ["编码码率", (st) => `${st.bitrateKbps ?? "?"} kbps，实际 ${st.txKbps ?? 0}`],
@@ -413,6 +420,10 @@ const STATS = [
   ["迟到 / 重复 / 乱序", (st) => `${st.rxLate ?? 0} / ${st.rxDuplicate ?? 0} / ${st.rxReordered ?? 0}`],
   ["抖动 / 缓冲", (st) => `${st.jitterMs ?? 0} / ${st.bufferMs ?? 0} ms，目标 ${st.targetBufferMs ?? 0} ms`],
   ["卡顿：断流 / 丢弃 / 追赶", (st) => `${st.rxUnderruns ?? 0} / ${st.rxOverflowDropped ?? 0} / ${st.rxAccelerated ?? 0}`],
+  ["跳过停顿 / 防破音", (st) => `${st.rxSkipped ?? 0} / ${st.rxTurnedDown ?? 0} 帧`],
+  ["编码一帧", (st) => took(st.encodeMs)],
+  ["解码一帧", (st) => took(st.decodeMs)],
+  ["软件自己卡住", (st) => (st.appStalls ? `${st.appStalls} 次，最长 ${st.appLongestStallMs} ms` : "没有")],
   ["错误", (st) => `发送 ${st.txErrors}，解码 ${st.rxErrors}，设备 ${st.backendErrors}${st.rxLastDecodeError ? `；${st.rxLastDecodeError}` : ""}`],
 ];
 
@@ -430,7 +441,7 @@ export function openDiagnostics() {
       const rows = st ? STATS.map(([text, fmt]) => [text, fmt(st)]) : [];
       const na = S.state.nativeAudio;
       const ba = S.state.browserAudio;
-      if (st && na) rows.push(["播放", na.playing ? `安卓原生，缓冲 ${na.bufferedMs} ms，断流 ${na.underruns}，丢弃 ${na.overflowDrops}，设备断流 ${na.deviceUnderruns}` : "网页"]);
+      if (st && na) rows.push(["播放", na.playing ? `安卓原生，缓冲 ${na.bufferedMs} ms，目标 ${na.wantedMs ?? "?"} ms，断流 ${na.underruns}，丢弃 ${na.overflowDrops}，设备断流 ${na.deviceUnderruns}` : "网页"]);
       else if (st && ba && !ffmpeg()) rows.push(["播放缓冲", `${ba.playbackBufferedMs ?? 0} ms，输出延迟 ${ba.outputLatencyMs ?? "?"} ms，断流 ${ba.playbackUnderruns ?? 0}，丢弃 ${ba.playbackOverflowDrops ?? 0}`]);
       stats.replaceChildren(...(rows.length ? rows.map(([text, value]) => line({ text, value })) : [h("p", { class: "empty" }, "语音没开")]));
       const list = S.state.logs ?? [];

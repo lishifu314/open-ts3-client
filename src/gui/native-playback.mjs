@@ -8,26 +8,36 @@
 // Node -> app: [type u8][length u32be][payload]
 //   1 PCM (48 kHz interleaved stereo s16le)   2 flush
 //   3 start (payload: 1 = call audio, for echo cancellation)   4 stop
-//   5 volume (payload: 0-100)
-// App -> Node: one JSON object per line with playback statistics.
+//   5 volume (payload: 0-100)   6 pause: what was sent is all there is for now
+// App -> Node: one JSON object per line, with playback statistics or with
+// { event: "unplugged" | "plugged" } for headphones.
+//
+// The loudspeaker's clock and ours are never quite the same. The app says how
+// full its buffer is on average (levelMs) and how full it should be (wantedMs);
+// `rate` tells the mixer's clock how to stay with it. What that changes is made
+// up for where a few milliseconds more or less are not heard: src/jitter.mjs.
 
 import fs from "node:fs";
 import net from "node:net";
 
 import { AUDIO_FRAME_BYTES } from "../audio.mjs";
 
-const TYPE = { pcm: 1, flush: 2, start: 3, stop: 4, volume: 5 };
+const TYPE = { pcm: 1, flush: 2, start: 3, stop: 4, volume: 5, pause: 6 };
+const PER_MS = 0.0001; // 20 ms too many: 0.2 % slower, back in about 10 s
+const MOST = 0.004;
 const MAX_QUEUED_BYTES = AUDIO_FRAME_BYTES * 2 * 25; // 0.5 s: the app has stalled
 
 export class NativePlaybackServer {
-  constructor({ file, onStatus = () => {} } = {}) {
+  constructor({ file, onStatus = () => {}, onEvent = () => {} } = {}) {
     this.file = file;
     this.onStatus = onStatus;
+    this.onEvent = onEvent;
+    this.rate = 1;
     this.socket = null;
     this.playback = null;
     this.volume = 100;
     this.callAudio = false;
-    this.stats = { bufferedMs: 0, underruns: 0, overflowDrops: 0, deviceUnderruns: 0, latencyMs: null };
+    this.stats = { bufferedMs: 0, underruns: 0, overflowDrops: 0, deviceUnderruns: 0, latencyMs: null, levelMs: -1, wantedMs: 0 };
     this.server = net.createServer((socket) => this.#adopt(socket));
   }
 
@@ -54,7 +64,9 @@ export class NativePlaybackServer {
       for (const line of lines) {
         try {
           const msg = JSON.parse(line);
+          if (typeof msg.event === "string") { this.onEvent(msg.event); continue; }
           for (const key of Object.keys(this.stats)) if (Number.isFinite(msg[key])) this.stats[key] = msg[key];
+          this.#follow();
         } catch { /* not a stats line */ }
       }
       this.onStatus();
@@ -68,6 +80,12 @@ export class NativePlaybackServer {
     });
     if (this.playback) this.#begin();
     this.onStatus();
+  }
+
+  #follow() {
+    const { levelMs, wantedMs } = this.stats;
+    const off = levelMs >= 0 && wantedMs > 0 ? (levelMs - wantedMs) * PER_MS : 0; // -1: nothing was played
+    this.rate = 1 - Math.max(-MOST, Math.min(MOST, off));
   }
 
   #send(type, payload = null) {
@@ -111,6 +129,8 @@ export class NativePlaybackServer {
         if (!server.#send(TYPE.pcm, pcm)) this.skipped += 1;
       },
       clear() { server.#send(TYPE.flush); },
+      pause() { server.#send(TYPE.pause); },
+      get rate() { return server.rate; },
       get queuedBytes() { return Math.round((server.stats.bufferedMs / 20) * AUDIO_FRAME_BYTES * 2); },
       get droppedChunks() { return this.skipped + server.stats.overflowDrops; },
       get droppedBytes() { return this.droppedChunks * AUDIO_FRAME_BYTES * 2; },

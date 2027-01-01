@@ -17,6 +17,8 @@ import {
 } from "./audio.mjs";
 import { safeDisplay } from "./ts3-client.mjs";
 import { VoiceMixer, createIntervalClock } from "./jitter.mjs";
+import { Meter } from "./meter.mjs";
+import { Mixdown } from "./mixdown.mjs";
 import { Application, Ctl, MAX_PACKET_BYTES, OpusDecoder, OpusEncoder, Signal } from "./opus/opus.mjs";
 
 /** A TS3 voice datagram is at most 500 bytes; the SDK leaves 484 bytes for Opus. */
@@ -48,13 +50,6 @@ export function withChannels(pcm, channels) {
       out.writeInt16LE((pcm.readInt16LE(i * 4) + pcm.readInt16LE(i * 4 + 2)) >> 1, i * 2);
     }
   }
-  return out;
-}
-
-/** Two frames of the same size as one. Too loud becomes as loud as possible. */
-export function addFrames(a, b) {
-  const out = Buffer.allocUnsafe(a.length);
-  for (let i = 0; i < a.length; i += 2) out.writeInt16LE(Math.max(-32768, Math.min(32767, a.readInt16LE(i) + b.readInt16LE(i))), i);
   return out;
 }
 
@@ -187,6 +182,11 @@ export class VoiceSession {
     this.txWindow = [];
     this.clip = null; // a sound for everybody: { pcm, frames, sent, heard, onEnd }
     this.clipClock = null; // sends it while there is no microphone
+    this.sendMix = new Mixdown(); // of the two
+    this.duck = false; // songs step back while somebody talks
+    this.sounding = false; // the last tick had something to play
+    this.encoding = new Meter();
+    this.decoding = new Meter();
     this.onLog = onLog;
     this.onError = onError;
     this.onActivity = typeof onActivity === "function" ? onActivity : null;
@@ -277,12 +277,13 @@ export class VoiceSession {
           : new PcmPlayback(playbackOptions);
         await this.playback.start();
         this.mixer = new VoiceMixer({
-          createDecoder: () => this.encoder.createDecoder(this.playbackChannels),
+          createDecoder: () => this.#timedDecoder(),
           options: { ...this.jitterOptions, channels: this.playbackChannels },
           maxStreams: MAX_DECODERS,
           idleMs: DECODER_IDLE_MS,
         });
         this.mixer.setGains(this.clientVolumes ?? new Map());
+        this.mixer.duck = this.duck;
       }
 
       if (this.micEnabled) {
@@ -357,6 +358,13 @@ export class VoiceSession {
     return true;
   }
 
+  #timedDecoder() {
+    const decoder = this.encoder.createDecoder(this.playbackChannels);
+    const decode = decoder.decode.bind(decoder);
+    decoder.decode = (packet) => this.decoding.time(() => decode(packet));
+    return decoder;
+  }
+
   #stopClock() {
     if (!this.clockRunning) return;
     try { this.playoutClock.stop(); } catch { /* already stopped */ }
@@ -368,17 +376,23 @@ export class VoiceSession {
     if (this.stopping || !this.mixer) return;
     this.stats.playoutTicks += 1;
     if (this.outputMuted || !this.playback) return;
+    const own = this.#clipFrame("heard"); // we hear our own sounds too
     let result;
     try {
-      result = this.mixer.tick();
+      result = this.mixer.tick(own && withChannels(own, this.playbackChannels));
     } catch (error) {
       this.stats.rxErrors += 1;
       this.#logThrottled("mix-error", 2_000, `混音失败: ${safeDisplay(error?.message ?? error, 300)}`);
       return;
     }
-    const own = this.#clipFrame("heard"); // we hear our own sounds too
-    const pcm = !own ? result.pcm : result.pcm ? addFrames(result.pcm, withChannels(own, this.playbackChannels)) : withChannels(own, this.playbackChannels);
-    if (!pcm) return;
+    this.playoutClock.setRate?.(this.playback.rate ?? 1);
+    const { pcm } = result;
+    if (!pcm) {
+      if (this.sounding) this.playback.pause?.(); // nothing is missing, it is just over
+      this.sounding = false;
+      return;
+    }
+    this.sounding = true;
     try {
       this.playback.enqueue(pcm);
       this.stats.mixedFrames += 1;
@@ -551,14 +565,14 @@ export class VoiceSession {
     }
     const channels = this.sending.music ? 2 : 1;
     const sound = withChannels(frame, channels);
-    this.#sendFrame(ours ? addFrames(withChannels(ours, channels), sound) : sound);
+    this.#sendFrame(ours ? this.sendMix.mix([{ pcm: withChannels(ours, channels) }, { pcm: sound }], channels) : sound);
     return true;
   }
 
   #sendFrame(pcm) {
     let packet;
     try {
-      packet = this.encoder.encode(pcm);
+      packet = this.encoding.time(() => this.encoder.encode(pcm));
     } catch (error) {
       this.stats.txErrors += 1;
       this.#logThrottled("tx-encode-error", 2_000, `Opus 编码/发送准备失败: ${safeDisplay(error?.message ?? error, 300)}`);
@@ -669,6 +683,12 @@ export class VoiceSession {
   }
 
   /** Map of client id -> gain (1 is unchanged) for what we hear. */
+  /** Whether songs are turned down while somebody talks. */
+  setDuck(on) {
+    this.duck = Boolean(on);
+    if (this.mixer) this.mixer.duck = this.duck;
+  }
+
   setClientVolumes(gains) {
     this.clientVolumes = gains;
     this.mixer?.setGains(gains);
@@ -712,6 +732,12 @@ export class VoiceSession {
       rxDuplicate: j ? j.duplicate : 0,
       rxReordered: j ? j.reordered : 0,
       rxOverflowDropped: j ? j.overflowDropped : 0,
+      rxSkipped: j ? j.skipped : 0,
+      rxTurnedDown: this.mixer ? this.mixer.mixdown.held : 0,
+      encodeMs: this.encoding.summary,
+      decodeMs: this.decoding.summary,
+      appStalls: this.playoutClock.stalls?.count ?? 0,
+      appLongestStallMs: this.playoutClock.stalls?.longestMs ?? 0,
       rxResyncs: j ? j.resyncs : 0,
       rxUnderruns: j ? j.underruns : 0,
       rxAccelerated: j ? j.accelerated : 0,

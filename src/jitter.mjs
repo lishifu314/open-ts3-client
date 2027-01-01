@@ -11,6 +11,7 @@
 // waited for if it may only be late, or filled in by the decoder.
 
 import { AUDIO_FRAME_BYTES, AUDIO_FRAME_MS, AUDIO_FRAME_SAMPLES } from "./audio.mjs";
+import { Mixdown, samplesOf as samples } from "./mixdown.mjs";
 import { hasFec } from "./opus/opus.mjs";
 import { extend, lengthen, meanSquare, shorten } from "./timescale.mjs";
 
@@ -28,13 +29,17 @@ const LATENESS_WINDOW = 100;
  * `slack`: frames above it before it is played a little faster, and how many
  * frames lie between two such changes: `slower`, `faster`, `hurry` (far above);
  * `overflow`: frames above the target before old sound is thrown away.
+ *
+ * A phone's network holds everything back for a second now and then and then
+ * delivers it at once. None of that is thrown away: it is played faster, and the
+ * pauses between the words are left out, until the delay is back to normal.
  */
-const TALK = Object.freeze({ history: 500, percentile: 0.97, maxDelayMs: 600, low: 0.6, slack: 2, overflow: 15, slower: 3, faster: 5, hurry: 2 });
+const TALK = Object.freeze({ history: 500, percentile: 0.97, maxDelayMs: 600, low: 0.6, slack: 2, overflow: 100, slower: 3, faster: 5, hurry: 1 });
 /**
  * For music. Nobody answers a song, so a second of delay does no harm and covers
  * a stall of the network; a change of tempo would be heard, so there is no hurry.
  */
-const STEADY = Object.freeze({ history: 3000, percentile: 0.998, maxDelayMs: 1500, low: 0.8, slack: 15, overflow: 50, slower: 15, faster: 15, hurry: 15 });
+const STEADY = Object.freeze({ history: 3000, percentile: 0.998, maxDelayMs: 1500, low: 0.8, slack: 15, overflow: 100, slower: 15, faster: 15, hurry: 15 });
 const STEADY_AFTER = 250; // frames without an end marker: 5 s
 const NOT_STEADY_UNDER = 200; // a shorter turn than this is talking again
 /** Below this share of the usual power (-16 dB) a frame counts as a pause. */
@@ -47,7 +52,17 @@ const PAUSE = 0.025;
 const SONG_PAUSES = 0.1;
 const TALK_PAUSES = 0.4;
 const QUIET = 330 * 330; // mean square, about -40 dBFS
+/** So many frames of a pause are always played: words do not run into each other. */
+const PAUSE_KEPT = 4;
 const HISTORY_SAMPLES = 1920; // 40 ms of played audio, to continue from
+
+/** The app counts as held up when a tick comes this much too late. */
+const STALL_MS = 60;
+/** A song under somebody's words: a third as loud (-10 dB) within 0.1 s, back 0.7 s after the last word. */
+const DUCKED = 0.32;
+const DUCK_DOWN = 0.14;
+const DUCK_UP = 0.03;
+const DUCK_HOLD = 35;
 
 export const JITTER_DEFAULTS = Object.freeze({
   minTargetFrames: 2, // 40 ms prebuffer on a clean network
@@ -97,6 +112,7 @@ export function emptyJitterStats() {
     duplicate: 0,
     reordered: 0,
     overflowDropped: 0,
+    skipped: 0, // frames of pauses that were left out to catch up
     resyncs: 0,
     underruns: 0,
     accelerated: 0,
@@ -122,6 +138,7 @@ export class SpeakerStream {
     this.turn = 0; // frames since the last end marker
     this.power = 0; // usual loudness, as a mean square
     this.pauses = 0.3; // share of frames that are a pause between words
+    this.pauseRun = 0; // frames that the current pause has lasted
     this.level = 0; // smoothed buffer depth, frames
     this.sinceScale = 0;
     this.fade = 1; // gain of the ongoing continuation of a late stream
@@ -167,6 +184,9 @@ export class SpeakerStream {
     for (const seq of this.ends) gap = Math.min(gap, Math.max(0, seqDiff(seq, this.next)));
     return gap;
   }
+
+  /** Words are heard now, not just an open microphone. */
+  get speaking() { return this.pauseRun === 0 && this.power > QUIET / 4; }
 
   get pace() { return this.steady ? STEADY : TALK; }
 
@@ -389,6 +409,7 @@ export class SpeakerStream {
   #listen(power) {
     this.turn += 1;
     const pause = power <= this.power * PAUSE;
+    this.pauseRun = pause ? this.pauseRun + 1 : 0;
     this.power += (power - this.power) / 250;
     this.pauses += ((pause ? 1 : 0) - this.pauses) / (this.steady ? 750 : STEADY_AFTER); // a quiet passage does not end a song
     if (this.steady) this.steady = this.pauses < TALK_PAUSES;
@@ -404,6 +425,8 @@ export class SpeakerStream {
     const { low, slack, slower, faster, hurry } = this.pace;
     this.level += (this.depth - this.level) / 8;
     this.sinceScale += 1;
+    const far = this.level > this.target + slack + 4;
+    if (far && !this.steady) pcm = this.#skipPause(pcm);
     const quiet = meanSquare(pcm) < QUIET;
     const almostEmpty = this.level < 4;
     if (this.endSeq === null && this.level < this.target * low && this.sinceScale >= (almostEmpty ? TALK.slower : slower)) {
@@ -414,7 +437,7 @@ export class SpeakerStream {
         return out;
       }
     }
-    if (this.level > this.target + slack && this.sinceScale >= (this.level > this.target + slack + 4 ? hurry : faster)) {
+    if (this.level > this.target + slack && this.sinceScale >= (far ? hurry : faster)) {
       const following = this.frames.get(this.next);
       if (!following) return pcm;
       const more = this.#takeFrame(following);
@@ -425,6 +448,18 @@ export class SpeakerStream {
       this.sinceScale = 0;
       this.stats.accelerated += 1;
       return out;
+    }
+    return pcm;
+  }
+
+  /** Far behind and in a pause: go on with the frames after it. */
+  #skipPause(pcm) {
+    while (this.pauseRun > PAUSE_KEPT && this.depth > this.target) {
+      const following = this.frames.get(this.next);
+      const more = following && this.#takeFrame(following);
+      if (!more) return pcm;
+      this.stats.skipped += 1;
+      pcm = join(pcm, more, 240, this.options.channels);
     }
     return pcm;
   }
@@ -552,17 +587,21 @@ export class SpeakerStream {
   }
 }
 
-/** View decoded bytes as samples (copying when the bytes are not aligned). */
-function samples(buf) {
-  const b = buf.byteOffset % 2 === 0 ? buf : Buffer.from(Uint8Array.from(buf).buffer);
-  return new Int16Array(b.buffer, b.byteOffset, b.length / 2);
-}
-
 function concat(a, b) {
   if (a.length === 0) return b;
   const out = new Int16Array(a.length + b.length);
   out.set(a, 0);
   out.set(b, a.length);
+  return out;
+}
+
+/** `to`, beginning with what `from` begins with: takes its place without a click. */
+function join(from, to, frames, channels) {
+  const out = Int16Array.from(to);
+  for (let i = 0; i < frames * channels; i += 1) {
+    const k = (Math.floor(i / channels) + 0.5) / frames;
+    out[i] = Math.round(from[i] * (1 - k) + to[i] * k);
+  }
   return out;
 }
 
@@ -574,33 +613,10 @@ function ramp(x, from, to, frames, channels) {
   }
 }
 
-/** The frame at another volume, with saturation. */
-function amplify(frame, gain) {
-  const out = Buffer.alloc(frame.length);
-  for (let i = 0; i < frame.length; i += 2) {
-    const v = Math.round(frame.readInt16LE(i) * gain);
-    out.writeInt16LE(v > 32767 ? 32767 : v < -32768 ? -32768 : v, i);
-  }
-  return out;
-}
-
-/** Sum signed 16-bit frames with saturation. */
-export function mixFrames(frames) {
-  if (frames.length === 0) return null;
-  if (frames.length === 1) return Buffer.from(frames[0]);
-  const bytes = frames[0].length;
-  const out = Buffer.alloc(bytes);
-  for (let i = 0; i < bytes; i += 2) {
-    let sum = 0;
-    for (const f of frames) sum += f.readInt16LE(i);
-    out.writeInt16LE(sum > 32767 ? 32767 : sum < -32768 ? -32768 : sum, i);
-  }
-  return out;
-}
-
 /**
  * All remote speakers: routes packets to per-stream jitter buffers and, every
- * 20 ms tick, mixes one frame from each playing stream.
+ * 20 ms tick, mixes one frame from each playing stream. With `duck` on, songs
+ * step back while somebody talks.
  */
 export class VoiceMixer {
   constructor({
@@ -618,6 +634,10 @@ export class VoiceMixer {
     this.now = now;
     this.streams = new Map();
     this.gains = new Map();
+    this.mixdown = new Mixdown();
+    this.duck = false;
+    this.talk = 0; // frames for which a song still stays back
+    this.ducked = 1; // the song's volume because of it
     this.stats = emptyJitterStats();
   }
 
@@ -668,9 +688,21 @@ export class VoiceMixer {
     return stream.push(voice, now);
   }
 
-  /** One 20 ms tick: { pcm: Buffer|null, speakers: clientID[], whispers: clientID[], real: number }. */
-  tick() {
-    const frames = [];
+  /** Where the song's volume goes in this frame. */
+  #duckTo(talking) {
+    this.talk = talking ? DUCK_HOLD : Math.max(0, this.talk - 1);
+    if (this.talk > 0) return Math.max(DUCKED, this.ducked - DUCK_DOWN);
+    return Math.min(1, this.ducked + DUCK_UP);
+  }
+
+  /**
+   * One 20 ms tick: { pcm: Buffer|null, speakers: clientID[], whispers: clientID[], real: number }.
+   * `own` is a frame of our own that is heard with the others.
+   */
+  tick(own = null) {
+    const parts = [];
+    const songs = [];
+    let talking = false;
     const speakers = [];
     const whispers = [];
     let real = 0;
@@ -678,14 +710,21 @@ export class VoiceMixer {
       const out = stream.pull();
       if (!out) continue;
       const gain = this.gains.get(stream.clientID) ?? 1;
-      frames.push(gain === 1 ? out.pcm : amplify(out.pcm, gain));
+      const part = { pcm: out.pcm, from: gain, to: gain };
+      parts.push(part);
+      if (stream.steady) songs.push(part);
+      else if (out.real && gain > 0 && stream.speaking) talking = true;
       if (out.real) {
         real += 1;
         speakers.push(stream.clientID);
         if (stream.whisper) whispers.push(stream.clientID);
       }
     }
-    return { pcm: mixFrames(frames), speakers, whispers, real };
+    const from = this.ducked;
+    this.ducked = this.#duckTo(this.duck && talking);
+    if (from !== 1 || this.ducked !== 1) for (const part of songs) { part.from *= from; part.to *= this.ducked; }
+    if (own) parts.push({ pcm: own });
+    return { pcm: this.mixdown.mix(parts, this.options.channels), speakers, whispers, real };
   }
 
   /** Largest current jitter estimate and buffer depth over playing streams. */
@@ -720,23 +759,45 @@ export class VoiceMixer {
   }
 }
 
-/** Real-time 20 ms clock with catch-up, so timer jitter does not slow playout. */
+/**
+ * Calls onTick every 20 ms. `setRate` makes it a little faster or slower, to
+ * stay with the clock of the loudspeaker, which is never quite the same.
+ */
 export function createIntervalClock(periodMs = AUDIO_FRAME_MS) {
   let timer = null;
   let nextAt = 0;
+  let step = periodMs;
+  let reading = false;
+  const stalls = { count: 0, longestMs: 0 };
   return {
+    stalls,
+    setRate(rate) { step = periodMs / rate; },
     start(onTick) {
       if (timer) return;
-      nextAt = performance.now() + periodMs;
-      timer = setInterval(() => {
+      nextAt = performance.now() + step;
+      const run = () => {
+        reading = false;
+        if (!timer) return;
         const now = performance.now();
         let ran = 0;
         while (nextAt <= now + 1 && ran < 5) {
-          nextAt += periodMs;
+          nextAt += step;
           ran += 1;
           try { onTick(); } catch { /* a tick must not kill the clock */ }
         }
-        if (now - nextAt > 200) nextAt = now + periodMs; // after a long stall, do not burst
+        if (now - nextAt > 200) nextAt = now + step; // after a long stall, do not burst
+      };
+      timer = setInterval(() => {
+        const late = performance.now() - nextAt;
+        if (late < periodMs * 2) { run(); return; }
+        if (reading) return;
+        // The whole app was held up. What arrived meanwhile has not been read
+        // yet: take it in first, or its place would be filled with guesses.
+        reading = true;
+        setImmediate(run);
+        if (late < STALL_MS) return;
+        stalls.count += 1;
+        stalls.longestMs = Math.max(stalls.longestMs, Math.round(late));
       }, Math.max(1, Math.floor(periodMs / 2)));
       timer.unref?.();
     },

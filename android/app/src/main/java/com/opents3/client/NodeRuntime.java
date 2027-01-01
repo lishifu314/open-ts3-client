@@ -95,7 +95,7 @@ final class NodeRuntime {
             }, "nodejs", 16L * 1024 * 1024);
             node.setDaemon(true);
             node.start();
-            NativePlayback.start(home);
+            NativePlayback.start(app, home);
 
             String url = waitForServer(urlFile, errorFile);
             if (url == null) {

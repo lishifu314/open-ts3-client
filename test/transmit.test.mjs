@@ -91,6 +91,7 @@ test("mixer: one person's volume changes, the others keep theirs, no wrap-around
   assert.equal(first.pcm.readInt16LE(960), 15000);
   assert.deepEqual(first.whispers, [6]);
   mixer.setGains(new Map([[5, 2], [6, 2]]));
-  assert.equal(both().pcm.readInt16LE(960), 32767);
+  const loud = both().pcm.readInt16LE(960);
+  assert.ok(loud > 31_000 && loud <= 32_000, `turned down as a whole, not cut off: ${loud}`);
   mixer.close();
 });
