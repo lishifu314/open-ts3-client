@@ -128,6 +128,9 @@ try {
   const server = await createGuiServer({ controller, host: "127.0.0.1", port: 38473 });
   fs.writeFileSync(urlFile, server.url);
   ready = true;
+  // The first request makes Node unpack its HTTP client, which holds everything up
+  // for up to half a second on a phone. Now, not in the middle of a song.
+  fetch("data:,").catch(() => {});
   controller.resume().catch((error) => console.error(`[node] 自动连接：${error?.message ?? error}`)); // back to the last channel
   console.log(`[node] open-ts3-client ${pkg.version} at ${server.url}`);
 } catch (error) {

@@ -55,6 +55,9 @@ export function withChannels(pcm, channels) {
 
 const CLIP_FRAME_BYTES = AUDIO_FRAME_BYTES * 2; // clips are in stereo
 
+/** Nothing said for so long: we only listen, and a deeper buffer does no harm. */
+const LISTENING_AFTER_MS = 30_000;
+
 /**
  * Opus 48 kHz codec for TeamSpeak voice: Opus Voice is mono, Opus Music is
  * stereo. Each decoder instance is stateful; create one per remote speaker
@@ -185,6 +188,8 @@ export class VoiceSession {
     this.sendMix = new Mixdown(); // of the two
     this.duck = false; // songs step back while somebody talks
     this.sounding = false; // the last tick had something to play
+    this.saidAt = performance.now(); // the last time that anything of ours went out
+    this.places = new Map(); // where the app was at each break: see #breaks()
     this.encoding = new Meter();
     this.decoding = new Meter();
     this.onLog = onLog;
@@ -376,6 +381,7 @@ export class VoiceSession {
     if (this.stopping || !this.mixer) return;
     this.stats.playoutTicks += 1;
     if (this.outputMuted || !this.playback) return;
+    this.mixer.mood.listening = performance.now() - this.saidAt > LISTENING_AFTER_MS;
     const own = this.#clipFrame("heard"); // we hear our own sounds too
     let result;
     try {
@@ -597,6 +603,7 @@ export class VoiceSession {
   }
 
   #noteTx(bytes) {
+    this.saidAt = performance.now();
     const now = performance.now();
     this.txWindow.push([now, bytes]);
     while (this.txWindow.length > 0 && now - this.txWindow[0][0] > 2_000) this.txWindow.shift();
@@ -715,6 +722,19 @@ export class VoiceSession {
     await this.#syncPresence();
   }
 
+  /** The last breaks that could be heard, the newest first: { at, ms, why: "net" | "app", where }. */
+  #breaks() {
+    const all = [
+      ...(this.mixer?.stats.breaks ?? []).map((b) => ({ ...b, why: "net" })),
+      ...(this.playoutClock.stalls?.list ?? []).map((b) => ({ ...b, why: "app" })),
+    ].sort((a, b) => b.at - a.at).slice(0, 12);
+    // Looked at once a second, so it is still the place where it happened.
+    const keys = new Set(all.map((b) => `${b.why}${b.at}`));
+    for (const key of keys) if (!this.places.has(key)) this.places.set(key, this.playback?.where ?? "");
+    for (const key of this.places.keys()) if (!keys.has(key)) this.places.delete(key);
+    return all.map((b) => ({ ...b, where: this.places.get(`${b.why}${b.at}`) }));
+  }
+
   getStats() {
     const j = this.mixer?.stats;
     const live = this.mixer ? this.mixer.snapshot() : { activeSpeakers: 0, jitterMs: 0, bufferMs: 0, targetMs: 0 };
@@ -733,6 +753,9 @@ export class VoiceSession {
       rxReordered: j ? j.reordered : 0,
       rxOverflowDropped: j ? j.overflowDropped : 0,
       rxSkipped: j ? j.skipped : 0,
+      rxHeld: j ? j.held : 0,
+      rxEnded: j ? j.ended : 0,
+      breaks: this.#breaks(),
       rxTurnedDown: this.mixer ? this.mixer.mixdown.held : 0,
       encodeMs: this.encoding.summary,
       decodeMs: this.decoding.summary,

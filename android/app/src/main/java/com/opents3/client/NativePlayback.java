@@ -14,6 +14,7 @@ import android.net.LocalSocket;
 import android.net.LocalSocketAddress;
 import android.os.Handler;
 import android.os.Looper;
+import android.os.PowerManager;
 import android.os.Process;
 import android.os.SystemClock;
 import android.util.Log;
@@ -69,10 +70,12 @@ final class NativePlayback {
     private volatile OutputStream reports;
     private volatile Player player;
     private final AudioManager audio;
+    private final PowerManager power;
 
     private NativePlayback(Context context, File socketFile) {
         this.socketFile = socketFile;
         audio = context.getSystemService(AudioManager.class);
+        power = context.getSystemService(PowerManager.class);
         watchHeadphones(context);
     }
 
@@ -182,6 +185,7 @@ final class NativePlayback {
     }
 
     private String stats() {
+        boolean screen = power == null || power.isInteractive(); // not while holding the ring
         Player p = player;
         synchronized (ring) {
             long level = levelCount == 0 ? -1 : levelSum / levelCount * 1000L / CHANNELS / RATE;
@@ -189,6 +193,8 @@ final class NativePlayback {
             levelCount = 0;
             return "{\"bufferedMs\":" + (size * 1000L / CHANNELS / RATE)
                     + ",\"levelMs\":" + level
+                    + ",\"front\":" + (Notices.isInFront() ? 1 : 0)
+                    + ",\"screen\":" + (screen ? 1 : 0)
                     + ",\"wantedMs\":" + (prebuffer * 1000L / CHANNELS / RATE)
                     + ",\"underruns\":" + underruns
                     + ",\"overflowDrops\":" + overflowDrops

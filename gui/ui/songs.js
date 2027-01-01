@@ -8,6 +8,7 @@ import { ask, fail, hint, line, openMenu, slider, toast, toggle } from "./overla
 import { openAi } from "./song-ai.js";
 import { openAccount, roleName } from "./song-account.js";
 import { openImport, openLists, putAway } from "./song-lists.js";
+import { softEdge } from "./song-edge.js";
 import { addButton, at, cover, order, row, takeItems, under } from "./song-rows.js";
 import { around, lateBy, minutes, placeOf } from "./song-time.js";
 import { chooseLyrics, lyricsChoice, lyricsPane } from "./song-words.js";
@@ -308,6 +309,7 @@ function build() {
   const gate = h("div", { class: "song-gate" });
   page = { input, sources, job, list, main, gate };
   $("songPage").append(main, gate);
+  softEdge($("songPage"), () => (now ? [...now.node.children] : []));
 }
 
 /** Something with many songs: how far it is. And what became of it. */
@@ -386,12 +388,23 @@ export function renderSongs() {
   if (own) draw(); else { clearTimeout(timer); now?.move(false); }
 }
 
-/** How the lyrics are shown: a little earlier or later, and with or without the flake. */
+/** How the lyrics are shown: a little earlier or later (0.3 s with each tap, heard at once), and with or without the flake. */
 function openLyricsMenu(x, y) {
-  const said = (v) => (v ? `${v > 0 ? "早" : "晚"} ${Math.abs(v).toFixed(1)} 秒` : "正好");
+  const said = (v) => (v ? `已经${v > 0 ? "提前" : "推后"} ${Math.abs(v).toFixed(1)} 秒` : "没有调过");
   const shown = h("output", {}, said(lyricsChoice().shift));
-  const knob = slider({ min: -20, max: 20, value: lyricsChoice().shift * 10, mark: 0, label: "歌词早一点还是晚一点", oninput: (v) => { shown.textContent = said(v / 10); chooseLyrics({ shift: v / 10 }); now?.pane.step(); } });
-  openMenu([h("div", { class: "lyrics-menu" }, h("div", { class: "spread" }, h("b", {}, "歌词快慢"), shown), knob, line({ text: "小雪花跟着唱", right: toggle(lyricsChoice().flake, "小雪花跟着唱", (flake) => { chooseLyrics({ flake }); now?.pane.step(); }) }))], { x, y });
+  const back = h("button", { class: "text-btn", onclick: () => set(0) }, "还原");
+  const set = (v) => {
+    const shift = Math.max(-5, Math.min(5, Math.round(v * 10) / 10));
+    chooseLyrics({ shift });
+    shown.textContent = said(shift);
+    back.hidden = shift === 0;
+    now?.pane.step();
+  };
+  const by = (step, text, sub) => h("button", { class: "soft-btn", onclick: () => set(lyricsChoice().shift + step) }, h("b", {}, text), h("small", {}, sub));
+  back.hidden = lyricsChoice().shift === 0;
+  openMenu([h("div", { class: "lyrics-menu" }, h("b", {}, "歌词和声音对不上？"),
+    h("div", { class: "lyrics-by" }, by(0.3, "字慢了", "点一下，提前"), by(-0.3, "字快了", "点一下，推后")),
+    h("div", { class: "spread" }, shown, back), line({ text: "小雪花跟着唱", right: toggle(lyricsChoice().flake, "小雪花跟着唱", (flake) => { chooseLyrics({ flake }); now?.pane.step(); }) }))], { x, y });
 }
 
 export { openLists };
@@ -405,7 +418,7 @@ export function openSongMenu(e) {
   const inside = Boolean(player) && !["password", "off", "bot"].includes(phase);
   openMenu([
     inside && player.song ? { icon: "playlist", text: "把这首放进歌单…", run: () => putAway(player.song) } : null,
-    inside ? { icon: "microphone-stage", text: "歌词快慢和小雪花", run: () => openLyricsMenu(r.right - 270, r.bottom + 8) } : null,
+    inside ? { icon: "microphone-stage", text: "歌词对不上，调一下", run: () => openLyricsMenu(r.right - 270, r.bottom + 8) } : null,
     inside ? { icon: "user-gear", text: "点歌站账号", hint: roleName(user), run: openAccount } : null,
     { icon: "arrow-clockwise", text: "刷新", run: () => { act("songs-watch", { on: false }).then(() => act("songs-watch", { on: true })).catch(fail); } },
     { icon: "globe", text: "换成网站的页面", run: () => choose("site") },

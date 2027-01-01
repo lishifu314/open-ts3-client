@@ -411,6 +411,9 @@ function openIdentity() {
 
 const took = (t) => (t ? `${t.usual} ms（最长 ${t.longest}）` : "还没有");
 
+const WHY = { net: "声音晚到", app: "手机忙不过来" };
+const WHERE = { front: "开着", back: "在后台", dark: "熄屏" };
+
 const STATS = [
   ["发送用的编解码器", (st) => st.codec ?? "?"],
   ["编码码率", (st) => `${st.bitrateKbps ?? "?"} kbps，实际 ${st.txKbps ?? 0}`],
@@ -420,6 +423,7 @@ const STATS = [
   ["迟到 / 重复 / 乱序", (st) => `${st.rxLate ?? 0} / ${st.rxDuplicate ?? 0} / ${st.rxReordered ?? 0}`],
   ["抖动 / 缓冲", (st) => `${st.jitterMs ?? 0} / ${st.bufferMs ?? 0} ms，目标 ${st.targetBufferMs ?? 0} ms`],
   ["卡顿：断流 / 丢弃 / 追赶", (st) => `${st.rxUnderruns ?? 0} / ${st.rxOverflowDropped ?? 0} / ${st.rxAccelerated ?? 0}`],
+  ["断流的原因：声音晚到 / 对方停了", (st) => `${st.rxHeld ?? 0} / ${st.rxEnded ?? 0}`],
   ["跳过停顿 / 防破音", (st) => `${st.rxSkipped ?? 0} / ${st.rxTurnedDown ?? 0} 帧`],
   ["编码一帧", (st) => took(st.encodeMs)],
   ["解码一帧", (st) => took(st.decodeMs)],
@@ -429,12 +433,13 @@ const STATS = [
 
 export function openDiagnostics() {
   const stats = h("section", { class: "card wrap-values" });
+  const breaks = h("section", { class: "card wrap-values" });
   const logs = h("div", { class: "logs selectable" });
   const phone = phoneState();
   let shown = 0;
   openDialog({
     title: "诊断和日志", width: 620, height: 680, cls: "tall",
-    body: [group("语音统计", stats), phone ? group("手机", h("p", { class: "phone-facts selectable" }, JSON.stringify(phone))) : null, group("日志", logs)],
+    body: [group("最近的卡顿", breaks), group("语音统计", stats), phone ? group("手机", h("p", { class: "phone-facts selectable" }, JSON.stringify(phone))) : null, group("日志", logs)],
     foot: h("button", { class: "pill", onclick: () => api("/api/logs/clear", {}).catch(fail) }, "清空日志"),
     onClose: follow(() => {
       const st = S.state.voice.stats;
@@ -444,6 +449,9 @@ export function openDiagnostics() {
       if (st && na) rows.push(["播放", na.playing ? `安卓原生，缓冲 ${na.bufferedMs} ms，目标 ${na.wantedMs ?? "?"} ms，断流 ${na.underruns}，丢弃 ${na.overflowDrops}，设备断流 ${na.deviceUnderruns}` : "网页"]);
       else if (st && ba && !ffmpeg()) rows.push(["播放缓冲", `${ba.playbackBufferedMs ?? 0} ms，输出延迟 ${ba.outputLatencyMs ?? "?"} ms，断流 ${ba.playbackUnderruns ?? 0}，丢弃 ${ba.playbackOverflowDrops ?? 0}`]);
       stats.replaceChildren(...(rows.length ? rows.map(([text, value]) => line({ text, value })) : [h("p", { class: "empty" }, "语音没开")]));
+      breaks.replaceChildren(...(st?.breaks?.length
+        ? st.breaks.slice(0, 8).map((b) => line({ text: `${clockSeconds(b.at)}，${(b.ms / 1000).toFixed(1)} 秒`, value: [WHY[b.why], WHERE[b.where]].filter(Boolean).join("，") }))
+        : [h("p", { class: "empty" }, "还没有卡过")]));
       const list = S.state.logs ?? [];
       const id = list.at(-1)?.id ?? -1;
       if (id === shown && logs.children.length === list.length) return;

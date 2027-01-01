@@ -593,9 +593,9 @@ a.line, a.pill, a.text-btn { text-decoration: none; }
 .reading .song-names { margin: 0; text-align: left; }
 .silent.song-now { grid-template-rows: auto auto 12px auto auto; }
 .silent .song-words { visibility: hidden; }
-.song-words { grid-area: words; position: relative; min-height: 0; margin: 6px 0 4px; overflow: hidden; overscroll-behavior: contain; scrollbar-width: none; text-align: center; }
+.song-words { grid-area: words; position: relative; min-height: 0; margin: 6px 0 4px; overflow: hidden; scrollbar-width: none; text-align: center; }
 .song-words::before, .song-words::after { content: ""; display: block; height: calc(50% - 24px); }
-.reading .song-words { --word: 25px; overflow: hidden auto; }
+.reading .song-words { --word: 25px; overflow: hidden auto; overscroll-behavior: auto contain; }
 .word { position: relative; padding: 9px 6px 7px; border-radius: 14px; font-size: var(--word); font-weight: 650; line-height: 1.36; color: rgba(226, 236, 250, .5); scale: .84; transition: scale .3s cubic-bezier(.2, .8, .2, 1), color .3s; }
 .song-now:not(.reading) .word { padding: 7px 6px 4px; }
 .word small { display: block; margin-top: 2px; font-size: .68em; font-weight: 400; line-height: 1.4; }
@@ -623,7 +623,12 @@ a.line, a.pill, a.text-btn { text-decoration: none; }
 .song-loud { display: flex; align-items: center; gap: 12px; width: 240px; padding: 8px 14px; }
 .song-loud output { min-width: 26px; text-align: right; font-size: 13px; font-variant-numeric: tabular-nums; color: var(--soft); }
 .lyrics-menu { display: flex; flex-direction: column; gap: 6px; width: 260px; padding: 10px 8px 4px; }
-.lyrics-menu > .spread, .lyrics-menu > .slider { margin: 0 8px; }
+.lyrics-menu > b { margin: 0 8px; }
+.lyrics-menu > .spread { min-height: 40px; margin: 0 8px; }
+.lyrics-by { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; margin: 2px 4px 0; }
+.lyrics-by .soft-btn { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 2px; height: auto; min-height: 66px; margin: 0; padding: 8px 6px; text-align: center; }
+.lyrics-by b { font-size: 16px; }
+.lyrics-by small { font-size: 12px; line-height: 16px; font-weight: 400; color: var(--soft); }
 .lyrics-menu output { font-size: 13px; color: var(--soft); }
 .lyrics-menu .line { padding: 0 8px; }
 .song-main { display: flex; flex-direction: column; min-width: 0; min-height: 0; }
@@ -707,7 +712,7 @@ a.line, a.pill, a.text-btn { text-decoration: none; }
 [data-searching="true"] .song-sources { display: flex; }
 .song-sources button { flex: none; min-height: 36px; padding: 0 15px; border-radius: 18px; font-size: 14px; font-weight: 500; color: var(--soft); background: var(--glass); box-shadow: var(--glass-shadow); }
 .song-sources button[aria-checked="true"] { color: #fff; background: var(--blue); box-shadow: var(--blue-shadow); }
-.song-list { flex: 1; min-height: 0; overflow: hidden auto; overscroll-behavior: contain; margin-top: 12px; padding-bottom: 14px; }
+.song-list { flex: 1; min-height: 0; overflow: hidden auto; overscroll-behavior: auto contain; margin-top: 12px; padding-bottom: 14px; }
 .song-list > .label { padding: 2px 10px 8px; }
 .song-label { display: flex; align-items: center; justify-content: space-between; min-height: 40px; padding: 0 4px; }
 .song-before { margin-bottom: 8px; min-height: 42px; font-size: 14px; }
@@ -1202,11 +1207,13 @@ img.login-mark { width: 88px; height: 88px; background: none; box-shadow: none; 
   .music-head .round { width: 48px; height: 48px; border-radius: 24px; background: var(--glass); box-shadow: var(--glass-shadow); }
   #songLists { min-height: 48px; padding: 0 20px 0 16px; border-radius: 24px; background: var(--glass); box-shadow: var(--glass-shadow); }
   .music-slot { margin-bottom: var(--bottom, 90px); border-radius: 0; }
-  /* One column: all of it scrolls, and searching takes the whole page. */
-  .song-page { display: block; overflow: hidden auto; overscroll-behavior: contain; padding: 0 14px calc(var(--bottom, 90px) + 14px); }
+  /* One column: all of it scrolls, and searching takes the whole page. What
+     leaves at the top grows faint before it is cut (ui/song-edge.js). Sideways it
+     must let go (auto), or the finger cannot leave this page. */
+  .song-page { display: block; overflow: hidden auto; overscroll-behavior: auto contain; padding: 0 14px calc(var(--bottom, 90px) + 14px); }
   .song-page[data-searching="true"] { display: flex; flex-direction: column; overflow: hidden; padding-bottom: 0; }
   .song-page[data-searching="true"] .song-now { display: none; }
-  .song-page { --h: clamp(540px, 100cqh - var(--bottom, 90px) - 30px, 640px); }
+  .song-page { --h: clamp(540px, 100cqh - var(--bottom, 90px) + 16px, 720px); }
   .song-now { height: var(--h); padding: 18px 18px 12px; }
   .song-now.silent { height: auto; }
   /* A tablet held upright: the cover at the left, the lyrics always beside it. */
@@ -1216,7 +1223,7 @@ img.login-mark { width: 88px; height: 88px; background: none; box-shadow: none; 
     .song-now:not(.silent) .cover.big { border-radius: 26px; }
     .song-now:not(.silent) .song-names { margin: 14px 0 10px; text-align: center; }
     .song-now:not(.silent) .song-names h3 { -webkit-line-clamp: 2; }
-    .song-now:not(.silent) .song-words { overflow: hidden auto; margin: 0 0 8px; text-align: left; }
+    .song-now:not(.silent) .song-words { overflow: hidden auto; overscroll-behavior: auto contain; margin: 0 0 8px; text-align: left; }
     .song-now:not(.silent) .word { padding: 10px 6px 8px; transform-origin: 0 50%; }
     .song-buttons { max-width: 540px; }
   }

@@ -37,7 +37,7 @@ export class NativePlaybackServer {
     this.playback = null;
     this.volume = 100;
     this.callAudio = false;
-    this.stats = { bufferedMs: 0, underruns: 0, overflowDrops: 0, deviceUnderruns: 0, latencyMs: null, levelMs: -1, wantedMs: 0 };
+    this.stats = { bufferedMs: 0, underruns: 0, overflowDrops: 0, deviceUnderruns: 0, latencyMs: null, levelMs: -1, wantedMs: 0, front: -1, screen: -1 };
     this.server = net.createServer((socket) => this.#adopt(socket));
   }
 
@@ -131,6 +131,8 @@ export class NativePlaybackServer {
       clear() { server.#send(TYPE.flush); },
       pause() { server.#send(TYPE.pause); },
       get rate() { return server.rate; },
+      /** Where the app is: in front, behind others, or with the screen off. */
+      get where() { const { front, screen } = server.stats; return screen === 0 ? "dark" : front === 0 ? "back" : front === 1 ? "front" : ""; },
       get queuedBytes() { return Math.round((server.stats.bufferedMs / 20) * AUDIO_FRAME_BYTES * 2); },
       get droppedChunks() { return this.skipped + server.stats.overflowDrops; },
       get droppedBytes() { return this.droppedChunks * AUDIO_FRAME_BYTES * 2; },

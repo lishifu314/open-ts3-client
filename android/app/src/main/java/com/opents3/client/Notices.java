@@ -78,7 +78,7 @@ final class Notices {
     }
 
     private static Notices only;
-    private static boolean inFront; // the app can be seen: the page shows them itself
+    private static volatile boolean inFront; // the app can be seen: the page shows them itself
 
     private final Context context;
     private final NotificationManager manager;
@@ -94,6 +94,8 @@ final class Notices {
         if (only == null) only = new Notices(context.getApplicationContext());
         return only;
     }
+
+    static boolean isInFront() { return inFront; }
 
     static void setInFront(boolean visible) {
         inFront = visible;

@@ -2,6 +2,7 @@ package com.opents3.client;
 
 import android.content.Context;
 import android.content.res.AssetManager;
+import android.os.Process;
 import android.system.Os;
 import android.system.OsConstants;
 import android.util.Log;
@@ -90,6 +91,8 @@ final class NodeRuntime {
             String[] args = { "node", entry };
             // V8 needs a deep stack; Java threads default to ~1 MB.
             Thread node = new Thread(null, () -> {
+                // The voices pass through this thread: behind a game it must not wait its turn.
+                Process.setThreadPriority(Process.THREAD_PRIORITY_AUDIO);
                 int code = startNode(args, home.getAbsolutePath());
                 fail(describeFailure(home, "Node 后端已退出（代码 " + code + "）"));
             }, "nodejs", 16L * 1024 * 1024);

@@ -7,7 +7,10 @@ export function placeOf(player, now = Date.now()) {
 }
 
 /** What comes out of the speaker was sent a little earlier: the buffer against gaps. */
-export const lateBy = (state) => Math.min(2, ((state?.voice?.stats?.bufferMs ?? 0) + 60) / 1000);
+export function lateBy(state) {
+  const phone = state?.nativeAudio?.playing ? state.nativeAudio.bufferedMs + state.nativeAudio.latencyMs : 0;
+  return Math.min(4, ((state?.voice?.stats?.bufferMs ?? 0) + (phone || 60)) / 1000);
+}
 
 /** The line that is being sung: its index, or -1 before the first. */
 export function lineAt(lines, seconds) {

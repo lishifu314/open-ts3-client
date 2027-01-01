@@ -202,7 +202,7 @@ test("latency is bounded: of a burst of more than 2 s the oldest frames are drop
   for (let i = 0; i < 105; i += 1) s.push({ seq: i, data: pkt(i), receivedAt: i * 20 });
   assert.equal(s.depth, 102);
   assert.equal(stats.overflowDropped, 3);
-  assert.equal(drain(s, 1)[0], 4, "playback resumes from the oldest kept frame, joined with the next to catch up");
+  assert.equal(drain(s, 1)[0], 3, "playback resumes from the oldest kept frame");
 });
 
 test("a buffer left deep by a burst shrinks by merging frames, without dropping any", () => {
@@ -353,6 +353,7 @@ test("somebody who keeps going, like a music bot, gets a deeper buffer; talking 
   const run = (steady) => {
     const stats = emptyJitterStats();
     const s = new SpeakerStream({ clientID: 5, decoder: fakeDecoder(), stats, options: { minTargetFrames: 3 } });
+    s.decoder.decode = () => tonePcm(); // something that is heard
     let sent = 0;
     let holes = 0;
     const queue = [];
@@ -375,6 +376,75 @@ test("somebody who keeps going, like a music bot, gets a deeper buffer; talking 
   assert.equal(talk.steady, false);
   assert.ok(talk.target <= 12, "an answer still comes quickly");
 });
+
+/** A song of `seconds`, its packets held back during `stalls`: [from, to] in seconds. What is heard of it. */
+function song({ seconds, stalls = [], mood, turns = null, gapAt = null }) {
+  const stats = emptyJitterStats();
+  const s = new SpeakerStream({ clientID: 5, decoder: { decode: () => tonePcm(), conceal: () => tonePcm(), delete() {} }, stats, mood, options: { minTargetFrames: 3 } });
+  const packets = [];
+  let seq = 0;
+  for (let i = 0; i < seconds * 50; i += 1) {
+    const at = i / 50;
+    if (gapAt && at >= gapAt[0] && at < gapAt[1]) continue; // the sender itself says nothing
+    let t = at;
+    for (const [from, to] of stalls) if (t >= from && t < to) t = to;
+    packets.push({ t: t * 1000, seq: seq++, data: pkt(1) });
+    if (turns && i % turns === turns - 1) packets.push({ t: t * 1000, seq: seq++, data: Buffer.alloc(0) });
+  }
+  let k = 0;
+  const silent = [];
+  for (let now = 0; now < seconds * 1000; now += 20) {
+    for (; k < packets.length && packets[k].t <= now; k += 1) s.push({ ...packets[k], receivedAt: packets[k].t }, now);
+    if (!s.pull(now)) silent.push(now / 1000);
+  }
+  return { s, stats, silent };
+}
+
+test("what one stall needed is still there for the next one, minutes later", () => {
+  const { stats, silent, s } = song({ seconds: 420, stalls: [[30, 31.1], [200, 201.1], [330, 331.1]] });
+  assert.equal(stats.underruns, 1, "only the first one is heard");
+  assert.ok(silent.every((t) => t < 32), `silent at ${silent.at(-1)} s`);
+  assert.ok(s.target >= 50);
+});
+
+test("the depth is given up again when nothing has happened for long", () => {
+  const { s } = song({ seconds: 1100, stalls: [[30, 31.1]] });
+  assert.equal(s.target, 25);
+});
+
+test("who has sung begins the next song with a deep buffer", () => {
+  const mood = { listening: false, singers: new Set() };
+  song({ seconds: 20, mood });
+  assert.ok(mood.singers.has(5));
+  const { stats, silent } = song({ seconds: 20, stalls: [[2, 2.45]], mood });
+  assert.equal(stats.underruns, 0);
+  assert.ok(silent.every((t) => t < 0.6));
+  song({ seconds: 20, turns: 60, mood });
+  assert.equal(mood.singers.has(5), false, "short turns: somebody talks");
+});
+
+test("while we only listen, talk is buffered deeper as well; once we talk, answers are quick again", () => {
+  const stalls = Array.from({ length: 12 }, (_, i) => [10 + i * 20, 10.6 + i * 20]);
+  const talk = { seconds: 250, stalls, turns: 170 };
+  const quick = song({ ...talk, mood: { listening: false, singers: new Set() } });
+  const patient = song({ ...talk, mood: { listening: true, singers: new Set() } });
+  assert.ok(quick.s.target <= 12);
+  assert.ok(quick.stats.underruns >= 9);
+  assert.ok(patient.stats.underruns <= 2, `${patient.stats.underruns} breaks`);
+  assert.ok(patient.s.target <= 40);
+});
+
+test("a break tells its cause: held back on the way, or the sender had stopped", () => {
+  const held = song({ seconds: 40, stalls: [[20, 22.5]] });
+  assert.deepEqual([held.stats.held, held.stats.ended], [1, 0]);
+  assert.equal(held.stats.breaks.length, 1);
+  assert.ok(held.stats.breaks[0].ms > 1200 && held.stats.breaks[0].ms < 2500, `${held.stats.breaks[0].ms} ms`);
+  const ended = song({ seconds: 40, gapAt: [20, 23] });
+  assert.deepEqual([ended.stats.held, ended.stats.ended], [0, 1]);
+  assert.equal(ended.stats.breaks.length, 0);
+});
+
+const tonePcm = () => { const b = Buffer.alloc(AUDIO_FRAME_BYTES); for (let i = 0; i < b.length; i += 2) b.writeInt16LE(Math.round(6000 * Math.sin(i / 20)), i); return b; };
 
 /** Seeded random numbers from 0 to 1. */
 function dice(seed) {
