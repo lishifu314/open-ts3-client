@@ -1,8 +1,9 @@
 // Channel chat and private chat: the messages, what is unread, and the list of
 // private conversations.
-import { S, act, avatar, changed, forget, channelById, channelLook, clientByUid, clock, copyText, dayKey, dayLabel, h, hereId, ic, iconButton, isPhone, isSpeaking, nameOf, noteOf, notesKey, online, people, peopleIn, selfId, shortWhen, tile, tint, versionOf } from "./core.js";
+import { S, act, avatar, byTouch, changed, forget, channelById, channelLook, clientByUid, clock, copyText, dayKey, dayLabel, h, hereId, ic, iconButton, isPhone, isSpeaking, nameOf, noteOf, notesKey, online, people, peopleIn, selfId, shortWhen, tile, tint, versionOf } from "./core.js";
 import { ask, closeMenu, fail, onHold, openDialog, openMenu, openRowMenu, toast } from "./overlay.js";
-import { fileHref, messageBody, replay, thumbOf } from "./bbcode.js";
+import { fileToKeep, messageBody, replay, thumbOf } from "./bbcode.js";
+import { saveFile } from "./file-view.js";
 import { openChannelEditor } from "./channels.js";
 import { callOut, closeInput, renderComposer, sendFiles, startReply, wireComposer, writeAgain } from "./composer.js";
 import { forwardMessage, heart, likesRow, reactRow, recall, takenBack } from "./notes.js";
@@ -222,13 +223,6 @@ export function jumpTo(id) {
 
 /* ---------------- what can be done with a message ---------------- */
 
-function save(file) {
-  const link = h("a", { href: fileHref(file.channel, file.path), download: file.name });
-  document.body.append(link);
-  link.click();
-  link.remove();
-}
-
 /** Phones have no way to mark a part of a message in the chat, so it gets a page of its own. */
 const pickText = (text) => openDialog({ title: "选文字", sheet: true, width: 460, body: h("p", { class: "pick-text selectable" }, text) });
 
@@ -247,7 +241,7 @@ function messageMenu(m, row, e, touch) {
     { icon: "arrow-bend-up-right", text: "转发", run: () => forwardMessage(m) },
     link ? { icon: "link", text: "复制链接", run: copy(link) } : null,
     file && kind !== "file" ? { icon: "heart", text: "添加到表情", run: () => keepPicture(file) } : null,
-    file && !file.folder ? { icon: "download-simple", text: "保存", run: () => save(file) } : null,
+    file && !file.folder ? { icon: "download-simple", text: byTouch() ? "存到手机" : "保存", run: () => saveFile(fileToKeep(file)) } : null,
     m.self && m.kind !== "offline" && Date.now() - m.ts < 86_400_000 ? "-" : null,
     m.self && m.kind !== "offline" && Date.now() - m.ts < 86_400_000 ? { icon: "arrow-counter-clockwise", text: "撤回", danger: true, run: () => recall(m) } : null,
   ];

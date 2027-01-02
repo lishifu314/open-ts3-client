@@ -2,6 +2,8 @@
 import { S, act, api, avatar, can, changed, clientById, clockSeconds, copyText, h, ic, iconButton, isPhone, online, selfId, setVoice, tile } from "./core.js";
 import { ask, attempt, card, closeAll, fail, group, hint, line, openDialog, segmented, slider, toast, toggle } from "./overlay.js";
 import { openAvatar } from "./avatar.js";
+import { fileTile } from "./bbcode.js";
+import { onPhone, openKept } from "./file-view.js";
 import { openBans, openKeyList, openKeyUse, openPermissions } from "./perms.js";
 import { MODES, fromDb, toDb } from "./voice.js";
 import { keyName } from "./keys.js";
@@ -58,6 +60,7 @@ export function renderMe() {
       window.desktop?.setLook ? entry("app-window", "slate", "窗口和悬浮窗", openWindows, s.overlay === "off" ? "" : "悬浮窗开") : null,
       entry("music-notes", "violet", "点歌站", openMusicSite, s.musicUrl ? new URL(s.musicUrl).host : "不显示"),
       entry("chats", "green", "聊天记录", openHistory),
+      onPhone() ? entry("folder-open", "amber", "存下来的文件", () => openKept((name) => fileTile(name, 40))) : null,
       entry("identification-card", "indigo", "身份备份", openIdentity),
       entry("wrench", "slate", "诊断和日志", openDiagnostics),
       entry("info", "ice", "关于和更新", openAbout, S.state.update ? "有新版本" : S.state.app.version)),

@@ -101,5 +101,12 @@
             android:authorities="${applicationId}.update"
             android:exported="false"
             android:grantUriPermissions="true" />
+
+        <!-- A file from the chat, for the app that the user opens it with. -->
+        <provider
+            android:name=".OpenedFile"
+            android:authorities="${applicationId}.opened"
+            android:exported="false"
+            android:grantUriPermissions="true" />
     </application>
 </manifest>

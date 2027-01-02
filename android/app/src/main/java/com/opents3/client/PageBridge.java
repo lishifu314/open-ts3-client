@@ -23,6 +23,7 @@ final class PageBridge {
     private final MusicPanel music;
     private final PhoneSettings phone;
     private final ScreenShare share;
+    private final ChatFiles files;
     private final Handler main = new Handler(Looper.getMainLooper());
 
     PageBridge(Activity activity, WebView gui, MusicPanel music, ScreenShare share, PhoneSettings phone) {
@@ -31,6 +32,7 @@ final class PageBridge {
         this.music = music;
         this.phone = phone;
         this.share = share;
+        files = new ChatFiles(activity, gui);
         gui.addJavascriptInterface(this, "OTS3Shell");
     }
 
@@ -90,6 +92,14 @@ final class PageBridge {
     @JavascriptInterface
     public void picture(String name, String base64, boolean share) {
         FileSaver.picture(activity, name, Base64.decode(base64, Base64.DEFAULT), share);
+    }
+
+    /* ---- gui/ui/file-view.js ---- */
+
+    /** A file from the chat: to be opened, sent on or kept. Answers through window.__ots3File. */
+    @JavascriptInterface
+    public void file(String json) {
+        files.call(json);
     }
 
     /* ---- gui/ui/phone-share.js ---- */

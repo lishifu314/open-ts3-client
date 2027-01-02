@@ -2,6 +2,7 @@
 // larger where they are, a double tap goes there and back, a finger moves it. As
 // long as it is not larger, a pull up or down puts it away. A tap hides the bar.
 import { h, ic, isPhone } from "./core.js";
+import { onPhone, openElsewhere, saveFile } from "./file-view.js";
 import { openDialog } from "./overlay.js";
 
 const DOUBLE_MS = 280;
@@ -11,19 +12,19 @@ const GLIDE_MS = 110; // how much further it goes at the speed it had
 
 const clamp = (v, low, high) => Math.min(high, Math.max(low, v));
 
-export function openPicture({ src, href, name }) {
+export function openPicture({ src, href, name, size, date }) {
   const img = h("img", { src, alt: name, draggable: "false" });
   const pane = h("div", { class: "picture-pane" }, img);
   const dialog = openDialog({
     title: name, cls: "picture-view", width: 1400,
-    action: h("a", { class: "round", href, download: name, title: "保存", "aria-label": "保存图片" }, ic("download-simple", 21)),
+    action: h("button", { class: "round", title: "保存", "aria-label": "保存图片", onclick: () => saveFile({ name, href, size, date }) }, ic("download-simple", 21)),
     body: pane,
   });
   movable(pane, img, { close: () => dialog.close(), bare: () => dialog.node.classList.toggle("bare") });
 }
 
 /** A video from the chat, with the player of the browser. */
-export function openVideo({ src, href, name }) {
+export function openVideo({ src, href, name, size, date }) {
   const note = h("p", { class: "video-note" }, "正在打开…");
   const video = h("video", { src, controls: true, autoplay: true, playsinline: true });
   const words = (text) => { note.textContent = text; note.hidden = !text; };
@@ -32,10 +33,14 @@ export function openVideo({ src, href, name }) {
   video.addEventListener("loadedmetadata", () => { if (video.videoHeight > video.videoWidth) video.setAttribute("controlslist", "nofullscreen"); });
   video.addEventListener("waiting", () => words("正在下载…"));
   for (const type of ["playing", "canplay", "seeked"]) video.addEventListener(type, () => words(""));
-  video.addEventListener("error", () => words(video.error?.code === 4 ? "这段视频手机放不了，点右上角存下来看" : "没放成，返回再点一次试试"));
+  video.addEventListener("error", () => {
+    const strange = video.error?.code === 4;
+    words(!strange ? "没放成，返回再点一次试试" : onPhone() ? "这段视频这里放不了" : "这段视频放不了，点右上角存下来看");
+    if (strange && onPhone()) note.append(h("button", { class: "pill primary", onclick: () => openElsewhere({ name, href, size, date }) }, "用别的软件打开"));
+  });
   openDialog({
     title: name, cls: "picture-view video-view", width: 1400,
-    action: h("a", { class: "round", href, download: name, title: "保存", "aria-label": "保存视频" }, ic("download-simple", 21)),
+    action: h("button", { class: "round", title: "保存", "aria-label": "保存视频", onclick: () => saveFile({ name, href, size, date }) }, ic("download-simple", 21)),
     body: h("div", { class: "video-pane" }, video, note),
     onClose: () => { video.pause(); video.removeAttribute("src"); video.load(); }, // and the download ends
   });

@@ -378,6 +378,7 @@ mark { border-radius: 4px; color: #1d2b3f; background: #ffd873; }
 .with-file .from { padding: 0 4px 5px; }
 .file-card { display: flex; align-items: center; gap: 11px; width: 270px; max-width: 100%; color: inherit; text-decoration: none; }
 .file-card .line-text b { font-size: 15px; font-weight: 500; line-height: 20px; }
+.file-card > .icon:last-child { flex: none; opacity: .6; }
 .msg.self .file-card small { color: #dbe9ff; }
 .msg.self .file-card { color: #fff; }
 .with-file time { margin-top: 2px; }
@@ -398,6 +399,7 @@ mark { border-radius: 4px; color: #1d2b3f; background: #ffd873; }
 .video-pane { position: relative; display: grid; place-items: center; flex: 1 !important; min-height: 0; }
 .video-pane video { width: 100%; height: 100%; object-fit: contain; }
 .video-note { position: absolute; padding: 8px 16px; border-radius: 18px; background: rgba(8, 18, 36, .7); pointer-events: none; }
+.video-note .pill { display: flex; margin: 12px auto 4px; pointer-events: auto; }
 .picture img { display: block; min-width: 90px; min-height: 60px; max-width: 100%; max-height: 320px; object-fit: cover; background: rgba(0, 0, 0, .25); }
 /* A sticker stands by itself: no bubble around it. */
 .sticker { position: relative; display: block; width: fit-content; cursor: pointer; }
@@ -914,6 +916,16 @@ img.login-mark { width: 88px; height: 88px; background: none; box-shadow: none; 
 .crumbs button { min-height: 34px; padding: 0 6px; color: var(--acc-link, #8fcaff); white-space: nowrap; }
 .crumbs button:last-child { color: var(--text); font-weight: 600; }
 .files .line { padding-right: 4px; }
+
+/* one file, looked at */
+.file-face { display: flex; flex-direction: column; align-items: center; gap: 10px; padding: 6px 16px 18px; text-align: center; }
+.file-face b { max-width: 100%; font-size: 17px; font-weight: 600; line-height: 24px; overflow-wrap: anywhere; }
+.file-face small { font-size: 14px; color: var(--soft); }
+.file-sound { display: flex; justify-content: center; margin: 0 0 16px; }
+.file-ways { display: flex; flex-direction: column; gap: 10px; margin: 4px 0 8px; }
+.file-ways .pill { min-height: 52px; border-radius: 26px; }
+.file-words pre { margin: 0; padding: 4px 2px 20px; font: inherit; font-size: 16px; line-height: 1.7; white-space: pre-wrap; overflow-wrap: anywhere; }
+.file-words pre.code { font-family: ui-monospace, "Roboto Mono", Menlo, Consolas, monospace; font-size: 13px; line-height: 1.6; }
 .logs { max-height: 320px; padding: 12px 16px; border-radius: 22px; overflow: hidden auto; font-size: 13px; line-height: 20px; background: hsl(var(--tone) calc(54% * var(--sa)) 5.1% / .46); }
 .logs time { margin-right: 10px; color: var(--faint); }
 .logs .error { color: var(--bad); } .logs .warn { color: var(--warn); } .logs .ok { color: var(--good); }

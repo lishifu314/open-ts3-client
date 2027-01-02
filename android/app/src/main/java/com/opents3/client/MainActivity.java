@@ -281,11 +281,6 @@ public class MainActivity extends Activity implements NodeRuntime.Listener {
                 return true;
             }
         });
-
-        // Channel files: <a download> links to the local backend.
-        view.setDownloadListener((url, userAgent, disposition, mimeType, size) -> {
-            if (guiUrl != null && url.startsWith(guiUrl + "/api/file?")) FileSaver.save(this, url);
-        });
     }
 
     /** Only the local GUI may use the microphone, and the camera for codes. */

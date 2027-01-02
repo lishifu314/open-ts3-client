@@ -1,6 +1,7 @@
 // TeamSpeak chat text as DOM nodes: a few BBCode tags, links, calls, channel
 // files and stickers. Nothing is ever parsed as HTML.
-import { S, bytes, channelById, h, ic, people } from "./core.js";
+import { S, bytes, channelById, h, ic, people, tile } from "./core.js";
+import { openFile } from "./file-view.js";
 import { openPicture, openVideo } from "./picture.js";
 import { audioPreview } from "./voice-note.js";
 import { EVERYONE, callsIn, isAudio, isPicture, isSticker, isVideo, parseFileLink, snowOf, splitQuote } from "./format.js";
@@ -50,13 +51,25 @@ export const pictureHref = (file) => `${fileHref(file.channel, file.path)}&view=
 const isHere = (file) => !file.serverUID || file.serverUID === S.state.server.uid;
 
 function fileCard(file) {
-  const [icon, color] = fileLook(file.name, file.folder);
   const open = isHere(file) && !file.folder;
   const where = channelById(file.channel)?.name;
-  return h(open ? "a" : "span", { class: "file-card", ...(open ? { href: fileHref(file.channel, file.path), download: file.name } : {}) },
-    h("span", { class: "tile", vars: { "--s": "44px" }, dataset: { color } }, ic(`${icon}:fill`, 24)),
+  return h(open ? "button" : "span", { class: "file-card", ...(open ? { onclick: () => viewFile(file) } : {}) },
+    tile(fileLook(file.name, file.folder), 44),
     h("span", { class: "line-text" }, h("b", {}, file.name), h("small", {}, [file.size ? bytes(file.size) : "", isHere(file) ? (where ? `在 ${where}` : "在频道文件里") : "在别的服务器上"].filter(Boolean).join("，"))),
-    open ? ic("download-simple", 22) : null);
+    open ? ic("caret-right:bold", 15) : null);
+}
+
+/** What saving and opening needs to know. */
+export const fileToKeep = (file) => ({ name: file.name, href: fileHref(file.channel, file.path), size: file.size, date: file.date });
+export const fileTile = (name, size = 44) => tile(fileLook(name), size);
+
+/** A tap on a file: pictures, videos, sounds and words are shown here, others by an app of the phone. Nothing is saved. */
+export function viewFile(file) {
+  const keep = fileToKeep(file);
+  if (isPicture(file.name) && file.size <= MAX_PICTURE) return openPicture({ ...keep, src: pictureHref(file) });
+  if (canPlay(file)) return openVideo({ ...keep, src: playHref(file) });
+  const sound = isAudio(file.name) && file.size <= MAX_VIDEO ? h("div", { class: "file-sound" }, audioPreview(file, playHref(file), keep.href)) : null;
+  openFile(keep, { picture: fileTile(file.name, 76), sound });
 }
 
 const MAX_PICTURE = 12 * 1024 * 1024;
@@ -72,7 +85,7 @@ function filePreview(file) {
   const kind = isSticker(file) ? "sticker" : "picture";
   const img = h("img", { src, alt: kind === "sticker" ? "[表情]" : file.name, loading: "lazy", draggable: "false" });
   const node = h("span", { class: kind }, kind === "sticker" ? img
-    : h("button", { "aria-label": `放大 ${file.name}`, onclick: () => openPicture({ src, href: fileHref(file.channel, file.path), name: file.name }) }, img));
+    : h("button", { "aria-label": `放大 ${file.name}`, onclick: () => openPicture({ ...fileToKeep(file), src }) }, img));
   img.addEventListener("error", () => {
     broken.add(src);
     node.closest(".bubble")?.classList.replace(`with-${kind}`, "with-file");
@@ -92,7 +105,7 @@ function videoPreview(file) {
   const src = playHref(file);
   const small = S.state.settings.showPictures && file.size <= MAX_PICTURE;
   const still = small ? h("video", { muted: true, playsinline: true, preload: "metadata", tabindex: "-1", "aria-hidden": "true", disablepictureinpicture: true }) : null;
-  const node = h("span", { class: `video${small ? "" : " large"}` }, h("button", { "aria-label": `播放 ${file.name}`, onclick: () => openVideo({ src, href: fileHref(file.channel, file.path), name: file.name }) },
+  const node = h("span", { class: `video${small ? "" : " large"}` }, h("button", { "aria-label": `播放 ${file.name}`, onclick: () => openVideo({ ...fileToKeep(file), src }) },
     still, h("span", { class: "video-play" }, ic("play:fill", 26)), h("span", { class: "video-size" }, ic("file-video:fill", 14), bytes(file.size)), small ? null : h("span", { class: "video-name" }, file.name)));
   if (still) {
     still.muted = true;

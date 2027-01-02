@@ -1,7 +1,8 @@
-// Files of one channel: browse, upload, download, folders.
+// Files of one channel: browse, look at, upload, save, folders.
 import { S, act, bytes, channelById, dayLabel, h, ic, iconButton } from "./core.js";
 import { ask, attempt, fail, openDialog, openMenu, raiseToasts } from "./overlay.js";
-import { fileHref, fileLook } from "./bbcode.js";
+import { fileHref, fileLook, fileToKeep, viewFile } from "./bbcode.js";
+import { onPhone, saveFile } from "./file-view.js";
 
 const auth = (channelID) => ({ channelID, password: S.local.passwords.get(channelID) });
 
@@ -66,10 +67,11 @@ export function openFiles(channelID) {
   function row(file) {
     const full = join(file.name);
     const [icon, color] = fileLook(file.name, file.folder);
+    const whole = { name: file.name, channel: channelID, path: full, size: file.size, date: file.ts ?? "" };
     const more = (e) => {
       const r = e.currentTarget.getBoundingClientRect();
       openMenu([
-        file.folder ? null : { icon: "download-simple", text: "下载", run: () => download.click() },
+        file.folder ? null : { icon: "download-simple", text: onPhone() ? "存到手机" : "保存", run: () => saveFile(fileToKeep(whole)) },
         { icon: "pencil-simple", text: "改名", run: async () => {
           const to = await ask({ title: "改名", ok: "改名", input: { value: file.name, max: 200 } });
           if (to && to.trim() && to !== file.name) { await attempt(() => act("file-rename", { ...auth(channelID), path: full, to: join(to.trim()) }))(); load(); }
@@ -81,12 +83,11 @@ export function openFiles(channelID) {
         } },
       ], { x: r.right - 200, y: r.bottom + 4 });
     };
-    const download = h("a", { href: fileHref(channelID, full), download: file.name, hidden: true });
     return h("div", { class: "line" },
-      h("button", { class: "line-main", onclick: () => (file.folder ? go(full) : download.click()) },
+      h("button", { class: "line-main", onclick: () => (file.folder ? go(full) : viewFile(whole)) },
         h("span", { class: "tile", vars: { "--s": "40px" }, dataset: { color } }, ic(`${icon}:fill`, 22)),
         h("span", { class: "line-text" }, h("b", {}, file.name), h("small", {}, [file.folder ? "文件夹" : bytes(file.size), file.ts ? dayLabel(file.ts) : ""].filter(Boolean).join("，")))),
-      download, iconButton("dots-three-vertical", `${file.name}的菜单`, more, { class: "plain" }));
+      iconButton("dots-three-vertical", `${file.name}的菜单`, more, { class: "plain" }));
   }
 
   const dialog = openDialog({
